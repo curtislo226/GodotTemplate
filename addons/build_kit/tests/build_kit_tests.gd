@@ -49,6 +49,7 @@ func _initialize() -> void:
 	_test_packager()
 	_test_info()
 	_test_installer()
+	_test_verdict()
 	_test_pipeline()
 	BuildPackager.remove_tree(_dir)
 	print("\n%d / %d 通過" % [_n - _fail, _n])
@@ -227,6 +228,47 @@ func _test_installer() -> void:
 	_check(ascii, "build.ps1 只有 ASCII（PowerShell 5.1 才讀得對）")
 
 
+func _test_verdict() -> void:
+	print("[BuildTestVerdict]")
+	var v: BuildTestVerdict = BuildTestVerdict.judge(0, "...
+12 / 12 通過
+")
+	_check(v.ok and v.passed == 12 and v.total == 12, "「N / M 通過」全過 → 通過")
+	_check(not BuildTestVerdict.judge(0, "11 / 12 通過").ok, "結束代碼 0 但 11 / 12 → 失敗")
+	_check(not BuildTestVerdict.judge(0, "0 / 0 通過").ok, "0 項 → 失敗")
+	_check(not BuildTestVerdict.judge(0, "").ok, "沒有輸出 → 失敗")
+	_check(not BuildTestVerdict.judge(1, "5 / 5 通過").ok, "數量全過但結束代碼 1 → 失敗")
+	v = BuildTestVerdict.judge(0, "SCRIPT ERROR: Invalid call
+5 / 5 通過")
+	_check(not v.ok and v.reason.contains("Invalid call"), "輸出有腳本錯誤的標記 → 失敗，原因帶錯誤內容（標籤不能寫出那個字，否則測試總管會判這支測試失敗）")
+	_check(not BuildTestVerdict.judge(0, "5 / 5 通過", true).ok, "逾時 → 失敗")
+	_check(BuildTestVerdict.judge(0, "128 passed, 0 failed").ok and not BuildTestVerdict.judge(0, "127 passed, 1 failed").ok,
+		"「N passed, M failed」")
+	v = BuildTestVerdict.judge(0, "  通過  a.gd 3 / 3 項
+
+12 / 12 個測試套件通過（略過 13 個需要 GPU 的）
+RUN-ALL-TESTS: PASS 12/12")
+	_check(v.ok and v.total == 12, "測試總管的 RUN-ALL-TESTS 行")
+	_check(not BuildTestVerdict.judge(0, "RUN-ALL-TESTS: FAIL 11/12").ok, "測試總管 FAIL 11/12 → 失敗")
+	var gut: String = "Totals
+------
+Scripts              4
+Tests                9
+Passing Tests        7
+Risky/Pending        2
+Asserts             30
+---- 2 pending/risky tests. ----"
+	_check(BuildTestVerdict.judge(0, gut).ok, "GUT：Risky／Pending 不算失敗（和 GUT 一樣）")
+	gut = "Tests                9
+[0mPassing Tests        8
+Failing Tests        1[0m
+---- 1 failing tests ----"
+	v = BuildTestVerdict.judge(0, gut)
+	_check(not v.ok and v.passed == 8 and v.total == 9, "GUT：Failing Tests 1（含 ANSI 色碼）→ 8 / 9 失敗")
+	_check(not BuildTestVerdict.judge(0, "Nothing was run.
+Tests                0").ok, "GUT：沒有跑任何測試 → 失敗")
+
+
 func _test_pipeline() -> void:
 	print("[BuildPipeline]")
 	_write(_dir.path_join("export_presets.cfg"), PRESETS)
@@ -249,8 +291,12 @@ func _test_pipeline() -> void:
 	config.test_args = PackedStringArray(["-s", FIXTURE + "exit_with.gd", "--", "1"])
 	result = BuildPipeline.new(config).test()
 	_check(not result.ok and "\n".join(result.lines).contains("測試失敗"), "test：失敗回報")
+	config.test_args = PackedStringArray(["-s", FIXTURE + "exit_with.gd", "--", "0", "3 / 3 通過"])
+	_check(BuildPipeline.new(config).test().ok, "test：結束代碼 0 而且 3 / 3 → 通過")
 	config.test_args = PackedStringArray(["-s", FIXTURE + "exit_with.gd", "--", "0"])
-	_check(BuildPipeline.new(config).test().ok, "test：通過")
+	result = BuildPipeline.new(config).test()
+	_check(not result.ok and "
+".join(result.lines).contains("沒有測試結果"), "test：結束代碼 0 但沒印出測試數量 → 失敗")
 	config.test_args = PackedStringArray(["-s", FIXTURE + "exit_with.gd", "--", "env:LOC_TEST"])
 	config.test_env = {"LOC_TEST": "7"}
 	_check(not BuildPipeline.new(config).test().ok and OS.get_environment("LOC_TEST").is_empty(), "test：[test_env] 傳給測試（結束代碼 7），之後清掉")

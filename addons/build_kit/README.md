@@ -12,6 +12,7 @@ Godot 4.8 的 Windows 與 Web 建置、版本號、GitHub Actions CI、itch.io �
 | `BuildPresets` | 檢查 `export_presets.cfg`（preset 存在、平台、Web 不開執行緒與 GDExtension）；備份後寫入排除清單與版本、還原；`recover()` 處理上次沒還原的 |
 | `BuildPackager` | zip、清掉舊建置 |
 | `BuildPipeline` | `check()`、`test()`、`build(targets, debug, run_tests)`，各回傳 `Result`（`ok`、`lines`、`outputs`） |
+| `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
 | `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore` |
 | `tools/build.gd`、`tools/install.gd` | 命令列入口（`build.ps1` 與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
 
@@ -80,7 +81,7 @@ git tag 是唯一來源（`v0.4.2`）：
 | 觸發 | 做什麼 |
 |---|---|
 | 每次 push（任何分支） | 跑測試（`--tests-only`）；匯出 Web 確認還能建（不留成品）。不另外跑 pull_request，避免同一個分支跑兩次 |
-| 推上 main、手動執行 | 匯出所有平台，zip 保留 30 天（Actions → 該次執行 → Artifacts） |
+| 推上 main、手動執行 | 匯出所有平台，zip 保留 1 天（Actions → 該次執行 → Artifacts） |
 | 推 `v*` tag | 正式建置、建立 GitHub Release（說明用 `CHANGELOG.md`）；`[itch] target` 有填且設了 `BUTLER_API_KEY` 時上傳 itch.io |
 
 - Godot 與匯出模板從 godotengine/godot-builds 下載，有快取（同版本第二次起約省一半時間）。
@@ -107,9 +108,11 @@ git tag 是唯一來源（`v0.4.2`）：
 
 - **`prune_dirs` 只適合「有靜態引用」的素材**：排除邏輯從主場景、autoload、翻譯、圖示、`shipped_dirs` 出發，沿資源相依與程式碼裡的 `"res://…"` 字串找。用目錄列表或組字串（`"res://ui/%s.png" % name`）載入的檔案找不到，會被排掉——這種資料夾不要放進 `prune_dirs`，或放進 `shipped_dirs`。
 - Web 版不含 GDExtension：程式裡呼叫 GodotSteam 這類擴充前先 `Engine.has_singleton("Steam")`。
+- **換 Godot 版本後**：刪掉 `.godot/` 重新匯入一次，把變動的 `.import` 檔 commit。新版 Godot 常會在 `.import` 補新參數；沒 commit 的話 CI 從頭匯入時會改到它們，版本變成 `.dirty`，打 tag 也不算正式版（godot-template 從 4.6 升 4.8 時發生過）。
 - `build.ps1` 只能有 ASCII（Windows PowerShell 5.1 用系統字碼頁讀）。
 - 建置時會暫時改 `export_presets.cfg`（先備份到 `build/.export_presets.backup`）、寫 `addons/build_kit/build_info.gen.tres`，結束時還原／刪除。中途被強制結束（Ctrl+C、當掉）時，**下一次 check／test／build 一開始會自動還原並提示**。
 - 測試需要環境變數（例如 ElementPath 的 `EP_TEST_LANGUAGE`）：寫在 `build.cfg` 的 `[test_env]`。
+- **結束代碼 0 不代表通過**：`test()` 用 `BuildTestVerdict` 判定，測試輸出裡**一定要有測試數量**（GUT 會自己印；自己寫的測試最後印「N / M 通過」），否則判失敗。輸出裡有 `SCRIPT ERROR`、`Parse Error`、`Failed to load script` 也判失敗。GUT 的 Risky／Pending 不算失敗（和 GUT 一樣）。
 - 需要「測試輸出檢查」這類專案專屬的把關：寫成專案自己的 GDScript 測試入口（像 GodotToolBox 的 `tools/run_all_tests.gd`），`test_args` 指向它。
 - 只支援 GDScript 專案（沒有 .NET 匯出）。
 
@@ -123,8 +126,15 @@ godot --path . -- --demo=build_kit
 
 Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、排除清單），不會真的匯出。
 
+## 遷移
+
+- **0.1.2 → 0.1.3**：複製整個 `addons/build_kit/`（多了 `build_test_verdict.gd`）。先跑一次 `./build.ps1 -TestsOnly`：輸出要出現「測試通過（N / M 項）」。
+  如果變成「沒有測試結果」，代表 `test_args` 跑的東西沒有印出測試數量——在測試入口最後印「N / M 通過」。
+  2026-11-27 已用目前的輸出確認：ElementPath（`tools/run_gut.gd`，1378 項）、KingsBall（GUT，88 項）都會判為通過，不用改。
+
 ## 版本紀錄
 
+- 0.1.3：`test()` 不再只看結束代碼，改用 `BuildTestVerdict`（要有測試數量且全過、沒有腳本錯誤）；原本測試行程沒跑完、但回傳 0 時也算通過。
 - 0.1.2：install 不需要先匯入專案；`export_presets.cfg` 沒進 git 改成提醒（不擋本機建置）；清理舊建置只動 build_kit 自己的資料夾（ElementPath 遷移時發現）。
 - 0.1.1：`prune_dirs`／`shipped_dirs` 寫相對路徑（`assets/`）也從專案根目錄算（KingsBall 安裝時發現）。
 - 0.1.0：從 ElementPath 抽出；GodotToolBox 自己第一個使用。經 deep module 檢討：Pipeline 改成 check／test／build 三個方法回傳 Result、中途中斷自動還原、`-Check` 比對 Godot 版本與 `export_presets.cfg` 是否進 git、`[test_env]`、itch 某平台可留空、CI 錯誤註記。

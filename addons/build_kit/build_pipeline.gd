@@ -127,11 +127,13 @@ func _test_into() -> bool:
 	var code: int = OS.execute(_godot, args, output, true)
 	for key: String in _config.test_env:
 		OS.unset_environment(key)
-	if code == 0:                                    # 通過時不轉印（Windows 上子行程的中文會變亂碼，也太長）
-		_say("測試通過")
+	var verdict: BuildTestVerdict = BuildTestVerdict.judge(code, "
+".join(output))
+	if verdict.ok:                                   # 通過時不轉印（Windows 上子行程的中文會變亂碼，也太長）
+		_say("測試通過（%s）" % verdict.summary())
 		return true
 	_print_tail(output, 200)
-	_fail("測試失敗（結束代碼 %d）" % code)
+	_fail("測試失敗：%s" % verdict.reason)
 	return false
 
 
