@@ -3,7 +3,7 @@
 ##   tag 之後 7 個 commit          → 0.4.2-dev.7+a1b2c3d
 ##   還沒有任何 tag                → 0.0.0-dev.<commit 數>+a1b2c3d
 ##   工作區有沒提交的修改            → 再加 .dirty（不算正式版）
-## windows_file_version 給 exe 的檔案版本（四段數字）：0.4.2.7
+## windows_file_version 給 exe 的檔案版本（四段數字）：0.4.2.7；android_version_code 給 APK 的 versionCode（遞增的整數）
 class_name BuildVersion
 extends RefCounted
 
@@ -68,6 +68,12 @@ func file_text() -> String:
 ## exe 的檔案版本：四段、每段 0～65535。
 func windows_file_version() -> String:
 	return "%d.%d.%d.%d" % [mini(major, 65535), mini(minor, 65535), mini(patch, 65535), mini(distance, 65535)]
+
+
+## Android 的 versionCode（新版要比舊版大才裝得上去）：major×10⁷＋minor×10⁵＋patch×10³＋tag 之後的 commit 數。
+## minor、patch 最多 99、commit 數最多 999；0.4.2 → 402000、0.4.2-dev.7 → 402007、沒有 tag → commit 數。
+func android_version_code() -> int:
+	return major * 10_000_000 + mini(minor, 99) * 100_000 + mini(patch, 99) * 1_000 + mini(distance, 999)
 
 
 static func git(project_dir: String, args: PackedStringArray) -> String:

@@ -2,6 +2,7 @@
 ##   check()                          build.cfg、export_presets.cfg、Godot 版本對不對
 ##   test()                           跑 build.cfg 的測試
 ##   build(targets, debug, run_tests) 檢查 → 測試 → 版本 → 排除清單 → 建置資訊 → 匯出 → 打包 → 清理舊建置
+##   device_test(apk, serial)         本機裝置測試：adb 安裝 → build.cfg 的 [device_test] steps → 讀 logcat 判定（BuildDevice）
 ## 專案 = build.cfg 所在的資料夾；排除清單與 BuildInfo 針對正在執行的專案（實際使用時是同一個）。
 ## 上一次建置被強制結束留下的髒狀態（改過的 export_presets.cfg、build_info.gen.tres），每次開始時自動還原。
 class_name BuildPipeline
@@ -11,7 +12,7 @@ const EXPECTED: Dictionary = {"web": ["index.html", "index.pck", "index.wasm"]}
 const EXPORT_LOG_TAIL: int = 30
 
 
-## 一次執行的結果。outputs 給 CI：version、version_file、release、dir、<平台>_dir、<平台>_zip、itch_target、itch_<平台>。
+## 一次執行的結果。outputs 給 CI：version、version_file、release、dir、<平台>_dir、<平台>_zip（產物不是 zip 的手機目標是 <平台>_<副檔名>：android_apk）、itch_target、itch_<平台>。
 class Result:
 	var ok: bool = true
 	var lines: PackedStringArray = PackedStringArray()
@@ -30,17 +31,24 @@ var _config: BuildConfig
 var _project: String
 var _godot: String = OS.get_executable_path()
 var _result: Result
+## 手機目標 → 這台機器的工具鏈（測試換成假的）
+var toolchains: Dictionary = {"android": BuildAndroid.for_this_machine(), "ios": BuildIos.for_this_machine()}
+## 裝置測試的 adb 呼叫（null = 真的 adb；測試換成假的 BuildDevice.Runner）
+var device_runner: BuildDevice.Runner = null
 
 
 func _init(config: BuildConfig) -> void:
 	_config = config
 	_project = config.project_dir()
+	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
-## 設定的問題：build.cfg、export_presets.cfg（存在、有進 git、preset 正確）、正在跑的 Godot 是不是 build.cfg 釘的版本。
-func check(targets: PackedStringArray = PackedStringArray()) -> Result:
+## 設定的問題：build.cfg、export_presets.cfg（存在、有進 git、preset 正確）、正在跑的 Godot 是不是 build.cfg 釘的版本、
+## 有手機目標時這台機器的工具鏈（debug 決定檢查 debug 還是 release 的 keystore）。
+## 沒指定 targets 時用 build.cfg 的，這台機器建不了的手機目標（Windows 上的 ios）略過並提示；指定了就檢查（建不了 → 失敗）。
+func check(targets: PackedStringArray = PackedStringArray(), debug: bool = false) -> Result:
 	_begin()
-	_check_into(targets if not targets.is_empty() else _config.targets)
+	_check_into(_resolve(targets), debug)
 	if _result.ok:
 		_say("設定沒有問題")
 	return _result
@@ -59,8 +67,8 @@ func test() -> Result:
 
 func build(targets: PackedStringArray = PackedStringArray(), debug: bool = false, run_tests: bool = true) -> Result:
 	_begin()
-	var wanted: PackedStringArray = targets if not targets.is_empty() else _config.targets
-	if not _check_into(wanted):
+	var wanted: PackedStringArray = _resolve(targets)
+	if not _check_into(wanted, debug):
 		return _result
 	if run_tests and not _test_into():
 		_fail("測試失敗，停止建置（本機可以加 -SkipTests 略過）")
@@ -84,6 +92,53 @@ func build(targets: PackedStringArray = PackedStringArray(), debug: bool = false
 	return _result
 
 
+## 本機 Android 裝置測試：把 apk 裝到 serial（空 = 唯一一台開著的）、執行 build.cfg 的 [device_test] steps、
+## 讀 logcat（tag godot）直到最後的測試數量行全過或逾時。outputs：device_serial、device_passed、device_total。
+## 最後一行印「N / M 通過」（有讀到數量時），和測試的慣例相同。
+func device_test(apk: String, serial: String = "") -> Result:
+	_begin()
+	var problems: PackedStringArray = _config.problems()
+	var android: BuildAndroid = toolchains.get("android") as BuildAndroid
+	var adb: String = android.adb_path() if android != null else ""
+	if adb.is_empty():
+		problems.append("找不到 adb（Android SDK 的 platform-tools/adb；SDK 照 editor settings 的 export/android/android_sdk_path 或 ANDROID_HOME 找）；見 %s「Android 工具鏈」" % BuildToolchain.SOP)
+	var package: String = str(BuildPresets.new(_project).option(_config.presets.get("android", ""), "package/unique_name"))
+	if package in ["", "<null>"]:
+		problems.append("export_presets.cfg 的 Android preset「%s」沒有 package/unique_name" % _config.presets.get("android", ""))
+	if not FileAccess.file_exists(apk):
+		problems.append("APK 不存在：%s" % apk)
+	for problem: String in problems:
+		_fail("裝置測試：" + problem)
+	if not problems.is_empty():
+		return _result
+	var device := BuildDevice.new(adb, package, device_runner)
+	device.launch_args = _config.device_launch_args
+	var error: String = device.pick(serial)
+	if error.is_empty():
+		_result.outputs["device_serial"] = device.serial
+		_say("裝置 %s：安裝 %s" % [device.serial, apk.get_file()])
+		error = device.install(apk)
+	if error.is_empty():
+		error = device.run_steps(_config.device_steps, func(step: String) -> void: _say("  步驟 " + step))
+	if not error.is_empty():
+		device.cleanup()
+		_fail("裝置測試：" + error)
+		return _result
+	_say("讀 logcat（tag %s，最多等 %d 秒）" % [BuildDevice.LOG_TAG, roundi(_config.device_timeout)])
+	var verdict: BuildTestVerdict = device.wait_for_result(_config.device_timeout)
+	device.cleanup()
+	_result.outputs["device_passed"] = verdict.passed
+	_result.outputs["device_total"] = verdict.total
+	_print_tail([device.log_text], 40)
+	if verdict.ok:
+		_say("裝置測試通過（%s）" % verdict.summary())
+	else:
+		_fail("裝置測試失敗：%s（上面是 logcat 的最後幾行）" % verdict.reason)
+	if verdict.total > 0:
+		print("%d / %d 通過" % [verdict.passed, verdict.total])
+	return _result
+
+
 func _begin() -> void:
 	_result = Result.new()
 	if BuildPresets.recover(_project):
@@ -95,13 +150,36 @@ func _begin() -> void:
 		_say("上次建置沒有正常結束：已刪除留下的 build_info.gen.tres")
 
 
-func _check_into(targets: PackedStringArray) -> bool:
+## 產物的檔名：<name>-<版本>-<平台>.zip（安裝檔類的手機目標換副檔名：android → .apk）。
+static func artifact_file(project_name: String, version_file: String, target: String, extension: String = "zip") -> String:
+	return "%s-%s-%s.%s" % [project_name, version_file, target, extension]
+
+
+## 要建的平台：指定的照用；沒指定時用 build.cfg 的，略過這台機器建不了的。
+func _resolve(targets: PackedStringArray) -> PackedStringArray:
+	if not targets.is_empty():
+		return targets
+	var wanted: PackedStringArray = PackedStringArray()
+	for target: String in _config.targets:
+		if toolchains.has(target) and not (toolchains[target] as BuildToolchain).available_here():
+			_say("略過 %s（這台機器建不了：%s）" % [target, (toolchains[target] as BuildToolchain).problems(false)[0]])
+		else:
+			wanted.append(target)
+	return wanted
+
+
+func _check_into(targets: PackedStringArray, debug: bool) -> bool:
 	var problems: PackedStringArray = _config.problems()
+	if targets.is_empty() and problems.is_empty():
+		problems.append("沒有可以在這台機器上建的平台（build.cfg 的 targets：%s）" % ", ".join(_config.targets))
 	for target: String in targets:
 		if not BuildConfig.TARGETS.has(target):
 			problems.append("不認得的平台「%s」（只支援 %s）" % [target, ", ".join(BuildConfig.TARGETS)])
 	if problems.is_empty():
 		problems.append_array(BuildPresets.new(_project).problems(_presets_for(targets)))
+	for target: String in targets:
+		if toolchains.has(target):
+			problems.append_array((toolchains[target] as BuildToolchain).problems(debug))
 	var running: String = BuildConfig.running_godot_version()
 	if not _config.godot_version.is_empty() and running != _config.godot_version:
 		problems.append("正在跑的 Godot 是 %s，build.cfg 釘的是 %s（匯出模板會對不上）" % [running, _config.godot_version])
@@ -155,7 +233,7 @@ func _export_all(targets: PackedStringArray, version: BuildVersion, out_dir: Str
 		_fail("寫不進 export_presets.cfg：%s" % error_string(error))
 	else:
 		for target: String in targets:
-			ok = _export(target, out_dir, debug) and ok
+			ok = _export(target, version, out_dir, debug) and ok
 	error = presets.restore()
 	if error != OK:
 		_fail("還原 export_presets.cfg 失敗（%s）：請用 git checkout export_presets.cfg" % error_string(error))
@@ -166,24 +244,34 @@ func _export_all(targets: PackedStringArray, version: BuildVersion, out_dir: Str
 	return ok
 
 
-func _export(target: String, out_dir: String, debug: bool) -> bool:
+func _export(target: String, version: BuildVersion, out_dir: String, debug: bool) -> bool:
 	var dir: String = out_dir.path_join(target)
 	DirAccess.make_dir_recursive_absolute(dir)
-	var main_file: String = "index.html" if target == "web" else "%s.exe" % _config.name
+	var toolchain: BuildToolchain = toolchains.get(target) as BuildToolchain
+	var main_file: String = "%s.exe" % _config.name
+	if target == "web":
+		main_file = "index.html"
+	elif toolchain != null:
+		main_file = toolchain.export_file(_config.name, version.file_text())
 	var preset: String = _config.presets[target]
 	_say("匯出 %s（preset「%s」）" % [target, preset])
 	var output: Array = []
 	var code: int = OS.execute(_godot, PackedStringArray(["--headless", "--path", _project,
 		"--export-debug" if debug else "--export-release", preset, dir.path_join(main_file)]), output, true)
 	var missing: PackedStringArray = PackedStringArray()
-	for file: Variant in EXPECTED.get(target, [main_file]):
-		if not FileAccess.file_exists(dir.path_join(String(file))):
+	var expected: Array = EXPECTED.get(target, Array(toolchain.expected_outputs(main_file)) if toolchain != null else [main_file])
+	for file: Variant in expected:
+		var produced: String = dir.path_join(String(file))
+		if not (DirAccess.dir_exists_absolute(produced) if String(file).ends_with("/") else FileAccess.file_exists(produced)):
 			missing.append(String(file))
 	if code != 0 or not missing.is_empty():
 		_print_tail(output, EXPORT_LOG_TAIL)
-		_fail("%s 匯出失敗（結束代碼 %d%s；匯出模板裝了嗎？上面是 Godot 輸出的最後幾行）"
-			% [target, code, "，少了 " + ", ".join(missing) if not missing.is_empty() else ""])
+		_fail("%s 匯出失敗（結束代碼 %d%s；匯出模板裝了嗎？上面是 Godot 輸出的最後幾行）%s"
+			% [target, code, "，少了 " + ", ".join(missing) if not missing.is_empty() else "",
+			"\n  " + toolchain.failure_hint() if toolchain != null else ""])
 		return false
+	if toolchain != null and toolchain.artifact_extension() != "zip":
+		_result.outputs["%s_%s" % [target, toolchain.artifact_extension()]] = dir.path_join(main_file)
 	_result.outputs["%s_dir" % target] = dir
 	return true
 
@@ -197,7 +285,9 @@ func _package(targets: PackedStringArray, version: BuildVersion, out_dir: String
 			return false
 		extra[file.get_file()] = source
 	for target: String in targets:
-		var zip: String = out_dir.path_join("%s-%s-%s.zip" % [_config.name, version.file_text(), target])
+		if toolchains.has(target) and (toolchains[target] as BuildToolchain).artifact_extension() != "zip":
+			continue                                   # 安裝檔本身就是產物，不再壓縮
+		var zip: String = out_dir.path_join(artifact_file(_config.name, version.file_text(), target))
 		var error: Error = BuildPackager.zip_dir(_result.outputs["%s_dir" % target], zip, extra if target == "windows" else {})
 		if error != OK:
 			_fail("打包 %s 失敗：%s" % [target, error_string(error)])

@@ -1,21 +1,26 @@
 # build_kit: build this project locally (same code path as CI).
 #   ./build.ps1                  build every target in build.cfg (runs the tests first)
-#   ./build.ps1 -Target web      only the web build
+#   ./build.ps1 -Target web      only the web build (also: windows, android; ios only on a Mac: build.sh)
 #   ./build.ps1 -SkipTests       skip the tests
 #   ./build.ps1 -Check           only check build.cfg and export_presets.cfg
 #   ./build.ps1 -TestsOnly       only run the tests
-#   ./build.ps1 -DebugBuild      debug export (Windows build keeps a console)
+#   ./build.ps1 -DebugBuild      debug export (Windows build keeps a console; Android uses the debug keystore)
+#   ./build.ps1 -Target android -DebugBuild -DeviceTest
+#                                build, adb install to the running emulator/phone, run the build.cfg [device_test] steps,
+#                                judge the logcat test count (exit 0 pass, 1 fail). -Device <serial> picks one device.
 # Godot is found by: -Godot, else $env:GODOT_BIN, else the build.cfg godot_version
 # under $env:GODOT_HOME (default: the folder that holds this project), else "godot" on PATH.
 # Keep this file ASCII only (Windows PowerShell 5.1 reads it in the system code page).
 param(
     [string]$Godot = "",
-    [ValidateSet("all", "web", "windows")]
+    [ValidateSet("all", "web", "windows", "android", "ios")]
     [string]$Target = "all",
     [switch]$SkipTests,
     [switch]$TestsOnly,
     [switch]$Check,
-    [switch]$DebugBuild
+    [switch]$DebugBuild,
+    [switch]$DeviceTest,
+    [string]$Device = ""
 )
 
 function Find-Godot {
@@ -66,6 +71,8 @@ if ($SkipTests) { $buildArgs += "--skip-tests" }
 if ($TestsOnly) { $buildArgs += "--tests-only" }
 if ($Check) { $buildArgs += "--check" }
 if ($DebugBuild) { $buildArgs += "--debug" }
+if ($DeviceTest) { $buildArgs += "--device-test" }
+if ($Device) { $buildArgs += "--device=$Device" }
 
 & $exe --headless --path $PSScriptRoot -s res://addons/build_kit/tools/build.gd -- @buildArgs
 exit $LASTEXITCODE

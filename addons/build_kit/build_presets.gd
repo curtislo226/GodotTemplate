@@ -41,13 +41,14 @@ func platform_of(preset: String) -> String:
 	return String(_file.get_value(section, "platform", "")) if not section.is_empty() else ""
 
 
-## 問題（空 = 這些 preset 都可以建）：檔案不存在、找不到 preset、平台不對、Web 開了執行緒或 GDExtension。
+## 問題（空 = 這些 preset 都可以建）：檔案不存在、找不到 preset、平台不對、Web 開了執行緒或 GDExtension、
+## Android 開了 Gradle build 或 App 識別碼還是預設值、iOS 沒有只匯出 Xcode 專案或沒填 Team ID、手機目標的專案沒開 ETC2/ASTC。
 func problems(wanted: Dictionary) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	if _load_error != OK:
 		found.append("找不到或讀不懂 %s（在編輯器的「專案 → 匯出」新增 preset 後會產生；它要進 git）" % FILE_NAME)
 		return found
-	var expected: Dictionary = {"web": "Web", "windows": "Windows Desktop"}
+	var expected: Dictionary[String, String] = BuildConfig.PLATFORMS
 	for target: String in wanted:
 		var preset: String = wanted[target]
 		var platform: String = platform_of(preset)
@@ -60,10 +61,28 @@ func problems(wanted: Dictionary) -> PackedStringArray:
 				found.append("Web preset「%s」開了執行緒（thread_support）：itch.io 需要另外設 SharedArrayBuffer，標準是關閉" % preset)
 			if bool(_option(preset, "variant/extensions_support")):
 				found.append("Web preset「%s」開了 GDExtension 支援：標準是 Web 版不含 GDExtension" % preset)
+		elif target == "android":
+			if bool(_option(preset, "gradle_build/use_gradle_build")):
+				found.append("Android preset「%s」開了 Gradle build：build_kit 只支援預建模板（gradle_build/use_gradle_build=false）" % preset)
+			var package: String = str(_option(preset, "package/unique_name"))
+			if _is_placeholder_id(package):
+				found.append("Android preset「%s」的 App 識別碼（package/unique_name）還是「%s」：照規則填 com.<github帳號>.<專案名小寫>" % [preset, package])
+		elif target == "ios":
+			if not bool(_option(preset, "application/export_project_only")):
+				found.append("iOS preset「%s」要勾 application/export_project_only（build_kit 只匯出 Xcode 專案，簽章與安裝在 Mac 上用 xcodebuild）" % preset)
+			if str(_option(preset, "application/app_store_team_id")).strip_edges() in ["", "<null>"]:
+				found.append("iOS preset「%s」沒填 Team ID（application/app_store_team_id；免費的 Personal Team 也有，Xcode → Settings → Accounts）" % preset)
+			var bundle: String = str(_option(preset, "application/bundle_identifier"))
+			if _is_placeholder_id(bundle):
+				found.append("iOS preset「%s」的 Bundle ID（application/bundle_identifier）還是「%s」：照規則填 com.<github帳號>.<專案名小寫>（和 Android 相同）" % [preset, bundle])
+	for target: String in wanted:
+		if BuildConfig.MOBILE_TARGETS.has(target) and not _etc2_enabled():
+			found.append("專案沒開 ETC2/ASTC 貼圖匯入（手機目標必須開）：project.godot 的 [rendering] 加 textures/vram_compression/import_etc2_astc=true，再匯入一次")
+			break
 	return found
 
 
-## 備份原檔，再寫入每個 preset 的排除清單、Windows preset 的檔案版本與產品版本。
+## 備份原檔，再寫入每個 preset 的排除清單、Windows preset 的檔案版本與產品版本、Android 的 version/name 與 versionCode、iOS 的 short_version 與 version。
 func apply(wanted: Dictionary, exclude_filter: PackedStringArray, version: BuildVersion) -> Error:
 	var backup_path: String = _project.path_join(BACKUP)
 	DirAccess.make_dir_recursive_absolute(backup_path.get_base_dir())
@@ -80,6 +99,12 @@ func apply(wanted: Dictionary, exclude_filter: PackedStringArray, version: Build
 		if platform_of(wanted[target]) == "Windows Desktop":
 			_file.set_value(section + ".options", "application/file_version", version.windows_file_version())
 			_file.set_value(section + ".options", "application/product_version", version.windows_file_version())
+		elif platform_of(wanted[target]) == "Android":
+			_file.set_value(section + ".options", "version/name", version.text())
+			_file.set_value(section + ".options", "version/code", version.android_version_code())
+		elif platform_of(wanted[target]) == "iOS":
+			_file.set_value(section + ".options", "application/short_version", "%d.%d.%d" % [version.major, version.minor, version.patch])
+			_file.set_value(section + ".options", "application/version", str(version.android_version_code()))
 	return _file.save(path)
 
 
@@ -92,6 +117,21 @@ func restore() -> Error:
 	file.close()
 	DirAccess.remove_absolute(_project.path_join(BACKUP))
 	return OK
+
+
+func _is_placeholder_id(id: String) -> bool:
+	return id.contains("$genname") or id.begins_with("com.example") or id in ["", "<null>"]
+
+
+func _etc2_enabled() -> bool:
+	var project := ConfigFile.new()
+	return project.load(_project.path_join("project.godot")) == OK \
+		and bool(project.get_value("rendering", "textures/vram_compression/import_etc2_astc", false))
+
+
+## preset 的選項（[preset.N.options] 的 key）；沒有時是 null。例：Android 的 package/unique_name。
+func option(preset: String, key: String) -> Variant:
+	return _option(preset, key)
 
 
 func _option(preset: String, key: String) -> Variant:

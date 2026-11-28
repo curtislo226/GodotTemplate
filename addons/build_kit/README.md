@@ -1,24 +1,28 @@
 # Build Kit（建置與 CI）
 
-Godot 4.8 的 Windows 與 Web 建置、版本號、GitHub Actions CI、itch.io 上傳。**本機（`build.ps1`）與 CI 跑同一段 GDScript**，每個專案只有一份 `build.cfg` 不一樣。
+Godot 4.8 的 Windows、Web 與手機目標（Android；iOS 在 Mac 上）建置、版本號、GitHub Actions CI、itch.io 上傳。**本機（`build.ps1`）與 CI 跑同一段 GDScript**，每個專案只有一份 `build.cfg` 不一樣。
 從 ElementPath 的 `build.ps1`／`tools/export_exclusions.gd`／`.github/workflows/tests.yml` 抽出來重寫。
 
 | Module | 做什麼 |
 |---|---|
 | `BuildInfo` | **跟遊戲出貨**：`BuildInfo.label()` → `v0.4.2`、`0.4.2-dev.7+a1b2c3d`、編輯器裡是 `dev` |
-| `BuildConfig` | 讀與檢查 `build.cfg` |
-| `BuildVersion` | git tag → 版本（正式版、開發版、`.dirty`）、exe 的四段檔案版本 |
+| `BuildConfig` | 讀與檢查 `build.cfg`；`PLATFORMS`（平台 → Godot 匯出平台名稱，唯一一份）、`MOBILE_TARGETS` |
+| `BuildVersion` | git tag → 版本（正式版、開發版、`.dirty`）、exe 的四段檔案版本、Android 的 versionCode |
 | `BuildExclusions` | 匯出排除清單：固定樣式＋`prune_dirs` 裡沒被出貨內容引用的檔案 |
-| `BuildPresets` | 檢查 `export_presets.cfg`（preset 存在、平台、Web 不開執行緒與 GDExtension）；備份後寫入排除清單與版本、還原；`recover()` 處理上次沒還原的 |
+| `BuildPresets` | 檢查 `export_presets.cfg`（preset 存在、平台、Web 不開執行緒與 GDExtension、Android 不開 Gradle build、iOS 只匯出 Xcode 專案且有 Team ID、App 識別碼不是預設值、手機目標的專案開了 ETC2/ASTC）；備份後寫入排除清單與版本、還原；`recover()` 處理上次沒還原的 |
+| `BuildToolchain` | 手機目標的工具鏈介面：`available_here()`、`problems(debug)`、`export_file()`、`expected_outputs()`、`artifact_extension()`、`failure_hint()`。`BuildPipeline.toolchains`（平台 → 工具鏈）只透過它使用 |
+| `BuildAndroid` | 這台機器能不能建 APK：android 匯出模板、Android SDK、JDK（17 以上）、debug keystore／release keystore 環境變數；缺什麼就說什麼與 SOP 段落。讀 Godot 的 editor settings（沒有那一項時用 `ANDROID_HOME`、`JAVA_HOME`，和 Godot 一樣） |
+| `BuildIos` | 只在 macOS 上能建（其他系統明確拒絕、指向交接文件）：iOS 匯出模板、Xcode；`xcodebuild_args()` 組建到 iPhone 的參數 |
+| `BuildDevice` | 本機 Android 裝置測試：選裝置（`adb devices`）、`adb install -r`、照 `build.cfg` 的 `[device_test] steps` 操作 App（`launch`、`wait`、`wait_log`、`force_stop`、`home`、`clear_data`、`tap`、`swipe`）、讀 logcat（tag `godot`）用 `BuildTestVerdict` 判定。adb 呼叫都經過 `BuildDevice.Runner`（測試換成假的） |
 | `BuildPackager` | zip、清掉舊建置 |
-| `BuildPipeline` | `check()`、`test()`、`build(targets, debug, run_tests)`，各回傳 `Result`（`ok`、`lines`、`outputs`） |
+| `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`）；`artifact_file()` 產物命名 |
 | `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
 | `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore` |
-| `tools/build.gd`、`tools/install.gd` | 命令列入口（`build.ps1` 與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
+| `tools/build.gd`、`tools/install.gd` | 命令列入口（`build.ps1`、`build.sh`（Mac）與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
 
 **專案 = `build.cfg` 所在的資料夾**：`export_presets.cfg`、git、測試、`build/` 都以它為準。排除清單與 `BuildInfo` 一律針對正在執行的專案（實際使用時兩者相同）。
 
-相依：無。需要 git（版本號）與該 Godot 版本的匯出模板。
+相依：無。需要 git（版本號）與該 Godot 版本的匯出模板。Android 另外需要 Android SDK 與 JDK（見下面「Android（手機目標）」）。
 
 ## 安裝
 
@@ -26,7 +30,7 @@ Godot 4.8 的 Windows 與 Web 建置、版本號、GitHub Actions CI、itch.io �
 godot --headless --path . -s res://addons/build_kit/tools/install.gd
 ```
 
-剛複製進來、還沒匯入過的專案也能直接跑。會寫入（已存在的不覆蓋，`-- --force` 才覆蓋）：`build.ps1`、`build.cfg`、`.github/workflows/build_kit.yml`、`.github/actions/setup-godot/action.yml`，並在 `.gitignore` 加 `/build/` 與 `build_info.gen.tres`。然後：
+剛複製進來、還沒匯入過的專案也能直接跑。會寫入（已存在的不覆蓋，`-- --force` 才覆蓋）：`build.ps1`、`build.sh`（macOS／Linux；iOS 建置機用）、`build.cfg`、`.github/workflows/build_kit.yml`、`.github/actions/setup-godot/action.yml`，並在 `.gitignore` 加 `/build/` 與 `build_info.gen.tres`。然後：
 
 1. 編輯器「專案 → 匯出」新增 **Web** 與 **Windows Desktop** 兩個 preset（名稱照 `build.cfg` 的 `[presets]`）。`export_presets.cfg` **要進 git**（Godot 4 的密碼在 `.godot/export_credentials.cfg`，不在這個檔）。
    - Web：`variant/thread_support` 與 `variant/extensions_support` 關閉（`-Check` 會擋）
@@ -39,11 +43,13 @@ godot --headless --path . -s res://addons/build_kit/tools/install.gd
 
 ```
 ./build.ps1                     測試 → 匯出所有平台 → build/<版本>/
-./build.ps1 -Target web         只建 Web
+./build.ps1 -Target web         只建 Web（也可以 windows、android）
 ./build.ps1 -SkipTests          不跑測試
 ./build.ps1 -Check              只檢查設定
 ./build.ps1 -TestsOnly          只跑測試
-./build.ps1 -DebugBuild         debug 版（輸出資料夾加 -debug）
+./build.ps1 -DebugBuild         debug 版（輸出資料夾加 -debug；Android 用 debug keystore）
+./build.ps1 -Target android -DebugBuild -DeviceTest              建好 APK → 裝到開著的模擬器／手機 → 跑 → 判定（見「本機裝置測試」）
+./build.ps1 -Target android -DebugBuild -DeviceTest -Device R58M 指定裝置（adb devices 的名稱；只開一台時不用）
 ```
 
 找 Godot 的順序：`-Godot <路徑>` → `$env:GODOT_BIN` → `build.cfg` 的 `godot_version` 在 `$env:GODOT_HOME`（預設是專案的上一層，即 `Desktop\Godots`）找 `Godot_v<版本>_win64*` 裡的 `*_console.exe`；**找不到指定版本就停止**（不會偷用別的版本，匯出模板會對不上）。沒有 `godot_version` 時才用 PATH 上的 `godot`。
@@ -58,10 +64,92 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
   windows/        <name>.exe（pck 嵌在裡面）
   <name>-0.4.2-web.zip
   <name>-0.4.2-windows.zip       含 bundle 的檔案（授權、CHANGELOG）
+  android/<name>-0.4.2-android.apk   手機目標的產物就是安裝檔（不再壓縮）；旁邊的 .idsig 是簽章用的，不用管
   build_info.json                版本、commit、Godot 版本、日期、是否略過測試
 ```
 
 本機 `build/` 只保留最近 `keep_builds` 次（預設 5）；只算 build_kit 建出來的資料夾（有 `build_info.json` 的），舊流程的輸出或自己放的東西不會被刪。
+
+## Android（手機目標）
+
+`build.cfg` 的 `targets` 加 `"android"`，`[presets] android="Android"`。在 Windows 本機與 CI（Linux）都能建；走 Godot 的**預建 APK 模板**（不用 Gradle build）。
+
+1. 工具鏈（Android Studio、SDK 套件、JDK、debug keystore、模擬器）照 **GodotToolBox 的 `sop/mobile_export/`** 裝。
+2. 編輯器「專案 → 匯出」新增 **Android** preset：
+   - `package/unique_name`：`com.<github帳號>.<專案名小寫>`（例：`com.curtislo226.kingsball`；Android 與 iOS 相同）
+   - `gradle_build/use_gradle_build=false`
+   - architectures：`arm64-v8a`（手機）＋`x86_64`（模擬器）
+   - 螢幕方向用專案設定 `display/window/handheld/orientation`（只橫向：`4` = sensor landscape）
+3. 專案設定開 `rendering/textures/vram_compression/import_etc2_astc=true`（Android 匯出必須開）。
+4. `./build.ps1 -Target android -DebugBuild` → `build/<版本>-debug/android/<name>-<版本>-android.apk`，`adb install -r` 裝到模擬器。
+
+| | debug（`-DebugBuild`） | release |
+|---|---|---|
+| keystore | Godot 的 debug keystore（editor settings 的 `export/android/debug_keystore`，或 `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`） | 你自己的：環境變數 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`、`_USER`、`_PASSWORD`（Godot 本身就認這三個） |
+| 沒有時 | `-Check`／建置一開始就失敗並說明 | 同左；**密碼不寫進 repo**，CI 用 GitHub secrets（使用者自己設定） |
+
+- `version/name` 寫入版本字串、`version/code`（versionCode）＝ major×10⁷＋minor×10⁵＋patch×10³＋tag 之後的 commit 數，新版一定比舊版大（minor、patch 最多 99，commit 數最多 999）。
+- 建置前 `BuildAndroid` 先檢查：android 匯出模板、Android SDK 路徑、JDK（17 以上；PATH 上的 JDK 8 不能用）、keystore、ETC2/ASTC。**SDK 裡要哪一版 build-tools／platform 由 Godot 自己檢查**（4.8-dev6 要 `build-tools;36.1.0` 與 `platforms;android-36`），匯出失敗時看印出的 Godot 輸出與 SOP「已知問題」。
+- 產物不存在就算失敗（不會「成功但沒有產物」）。
+
+## 本機裝置測試（Android）
+
+**本機是主要的驗收迴路**（CI 額度用完或排隊時不用等）：`./build.ps1 -Target android -DebugBuild -DeviceTest`（`build.gd -- --target=android --debug --device-test [--device=<serial>]`）
+
+1. 照常檢查 → 測試 → 建 APK；建置失敗就不往下做。
+2. 找 adb：Android SDK（editor settings 的 `export/android/android_sdk_path`，沒有時 `ANDROID_HOME`）的 `platform-tools/adb`。找不到 → 失敗並指向 SOP。
+3. 選裝置：`adb devices` 只有一台時用它；有好幾台要 `-Device <serial>`；沒有、`unauthorized` → 明確失敗並說明怎麼辦；`offline`、`authorizing`、`connecting`（adb server 被別的工具重啟後的暫時狀態）先等最多 30 秒，還是沒變成 `device` 才失敗。
+4. `adb install -r`（保留 App 資料）→ `adb logcat -c` → 依序執行 `[device_test] steps`。package 從 Android preset 的 `package/unique_name` 讀。
+5. 讀 `adb logcat -d -v raw -s godot`，每 2 秒一次，直到**最後出現的測試數量行**全過（`N / M 通過`，規則同 `BuildTestVerdict`），或出現 `SCRIPT ERROR`（馬上失敗），或超過 `timeout` 秒（用最後讀到的數量判失敗）。
+6. 印 logcat 最後 40 行，**最後一行是 `N / M 通過`**；結束代碼 0 通過、1 失敗、2 參數錯（`--device-test` 只能配 android、不能和 `--check`／`--tests-only` 一起用）。
+
+`build.cfg`：
+
+```
+[device_test]
+steps=PackedStringArray("clear_data", "launch", "wait_log:通過,120", "wait:3", "force_stop", "launch", "wait_log:通過,120", "wait:3", "tap:0.8,0.3", "swipe:0.72,0.2,0.92,0.45,500", "home", "wait:4", "launch", "wait:3")
+launch_args=PackedStringArray("--checklist-auto")
+timeout=120
+```
+
+| 步驟 | adb |
+|---|---|
+| `launch` | `am start -a MAIN -c LAUNCHER -p <package>`（已在背景時是回到 App）；有 `launch_args` 時先用 `run-as <package>` 寫到 App 的 `user://build_kit_launch_args.txt`（一行一個），App 用 `BuildDevice.received_launch_args()` 讀；測試結束時刪掉 |
+| `wait:<秒>` | 等（0 < 秒 ≤ 600） |
+| `wait_log:<文字>,<最多秒>` | 等到 App 從上一次 `launch` 之後在 log（tag `godot`）印出含這段文字的行；時間到還沒印 → 失敗在這一步。模擬器忙的時候冷啟動可能要 30 秒以上，用它代替猜秒數 |
+| `force_stop` | `am force-stop <package>` |
+| `home` | `input keyevent KEYCODE_HOME`（切到背景） |
+| `clear_data` | `pm clear <package>`（等於第一次安裝；`install -r` 會保留資料，要驗「第一次啟動」就先放這步） |
+| `tap:<x>,<y>` | `input tap`；座標是**螢幕的比例**（0–1，以目前方向的 `dumpsys window displays` 的 `cur=寬x高` 換算），不綁定解析度 |
+| `swipe:<x1>,<y1>,<x2>,<y2>[,<毫秒>]` | `input swipe`（預設 300 毫秒） |
+
+- 沒有 `[device_test]` 時：`launch`、`wait:5`、等 60 秒。步驟名稱或參數錯（`reboot`、`wait:0`、座標超出 0–1）是設定問題：`-Check` 就擋下，不會建完才發現。
+- **App 要自己在 log 印測試數量**（`N / M 通過`），build_kit 只執行步驟與判定。要哪些操作（重開驗存檔、Home 驗暫停恢復、點擊）由專案決定。
+- **啟動參數不走 intent**：Godot 4.8-dev6 的 Android 模板不收 `am start --esa command_line_params`（logcat 是 `Launch intent … with parameters []`），所以改寫檔案；`run-as` 只能用在 debug 建置（debuggable），release APK 的裝置測試不要用 `launch_args`。
+- adb 的輸出用 `OS.execute_with_pipe` 讀原始位元組再當 UTF-8 解（`OS.execute` 在 Windows 會把中文變亂碼）。
+- 模擬器同時給別的 Agent／專案用時，會搶前景：跑之前先看 `adb shell dumpsys activity activities | grep topResumedActivity`。
+- adb server 被重啟（例如別的工具用了不同版本的 adb）時裝置會短暫 `offline`：選裝置時會等最多 30 秒；建置期間被重啟就在選裝置那步等。還是失敗就 `adb wait-for-device` 後再跑一次。
+
+## iOS（手機目標，只在 iOS 建置機上）
+
+iOS 只能在 Mac 上匯出與簽章。`build.cfg` 可以照樣列 `ios`（設定跨機器共用）：
+
+| 在哪裡 | 沒指定平台（`./build.ps1`、CI） | 指定 `ios` |
+|---|---|---|
+| Windows、Linux（CI） | **略過 ios**，印「略過 ios（這台機器建不了…）」，其他平台照建 | **失敗**：「iOS 只能在 iOS 建置機（使用者的 Mac）上建」 |
+| Mac | 照建 | 照建 |
+
+Mac 上用 `build.sh`（和 `build.ps1` 同一段程式、讀同一份 `build.cfg`）：
+
+```
+bash ./build.sh --target=ios --check --debug     # preset、ios 匯出模板、Xcode
+bash ./build.sh --target=ios --debug             # build/<版本>-debug/ios/<name>.xcodeproj，產物 <name>-<版本>-ios.zip
+```
+
+- iOS preset：`application/export_project_only=true`（只匯出 Xcode 專案）、`application/app_store_team_id`（免費 Personal Team 也有）、`application/bundle_identifier` = `com.<github帳號>.<專案名小寫>`（和 Android 相同）。
+- 版本：`application/short_version` = `1.2.3`、`application/version` = 和 Android versionCode 相同的遞增整數。
+- 簽章與裝到 iPhone 在 Mac 上用 `xcodebuild`（參數見 `BuildIos.xcodebuild_args()`）。完整步驟與只有人能做的事（Apple ID、信任開發者、7 天重簽）：GodotToolBox 的 `docs/mac_agent_handoff.md`。
+- iOS 不跑 CI（GitHub 的 macOS runner 分鐘數按 10 倍計）。
 
 ## 版本號
 
@@ -80,14 +168,31 @@ git tag 是唯一來源（`v0.4.2`）：
 
 | 觸發 | 做什麼 |
 |---|---|
-| 每次 push（任何分支） | 跑測試（`--tests-only`）；匯出 Web 確認還能建（不留成品）。不另外跑 pull_request，避免同一個分支跑兩次 |
-| 推上 main、手動執行 | 匯出所有平台，zip 保留 1 天（Actions → 該次執行 → Artifacts） |
+| 每次 push（任何分支） | 跑測試（`--tests-only`）；`build.cfg` 有 Web 時匯出 Web 確認還能建（不留成品）。不另外跑 pull_request，避免同一個分支跑兩次 |
+| 推上 main、手動執行 | 匯出所有**桌面**平台（`--no-mobile`），zip 保留 1 天（Actions → 該次執行 → Artifacts） |
 | 推 `v*` tag | 正式建置、建立 GitHub Release（說明用 `CHANGELOG.md`）；`[itch] target` 有填且設了 `BUTLER_API_KEY` 時上傳 itch.io |
+| 手動執行勾「Build Android」、推 `v*` tag | `build.cfg` 有 android 時：Android job 建 debug APK（保留 3 天）；有 keystore secrets 時另外建 release APK，tag 時附在 Release。見下面「CI 的 Android」 |
 
 - Godot 與匯出模板從 godotengine/godot-builds 下載，有快取（同版本第二次起約省一半時間）。
 - 同一分支有新的 push 時，舊的執行會被取消（tag 不會）。
 - 跑在 Linux runner（Windows 版也在 Linux 匯出）。GitHub Free 的私人 repo 每月 2000 分鐘，接近上限時再把 push 的 Web 匯出拿掉。
 - 失敗時 log 會有 `::error::` 註記；匯出失敗會印出 Godot 輸出的最後 30 行；匯入失敗會印出匯入輸出。
+- 只有手機目標的專案（MobileTest）：桌面的 build job 會印「這次不建任何平台，略過（不是失敗）：android, ios 是手機目標…」，不算失敗（`--no-mobile --if-configured`）。
+- **artifact 上傳失敗只警告、不讓建置失敗**：所有 `upload-artifact` 步驟都是 `continue-on-error: true`，失敗時下一步印 `::warning::`（成品其實有建出來，常見原因是帳號的 artifact 儲存配額用完）。原因：GitHub 的額度（分鐘數、artifact 儲存）用完時，CI 不該因為「存不了成品」變紅、蓋掉真正的建置結果。**本機建置（`./build.ps1`）才是主要驗收迴路**，CI 只是額外確認；建不出成品（匯出失敗、APK 沒產生）照樣失敗。
+
+### CI 的 Android
+
+- 只在**手動執行勾「Build Android」**（Actions → Build → Run workflow）或**推 `v*` tag** 時跑：Android 匯出要裝 JDK、SDK 套件，一次約多幾分鐘；GitHub Free 私人 repo 每月 2000 分鐘，不要每次 push 都建。
+- 用 runner 內建的 Android SDK（`ANDROID_HOME`）＋ Temurin JDK 17，照 `build.cfg` 的 `[android] sdk_packages` 用 sdkmanager 安裝；debug keystore 每次臨時產生（不是秘密）。
+- **release APK 的 keystore 由使用者自己設定**（Agent 不經手）。沒設定時 release 略過，log 有 `::warning::` 說明；debug APK 照建。設定：
+  1. 建 keystore（一次，自己保管、不要進 repo）：
+     `keytool -genkeypair -v -keystore release.keystore -alias <名稱> -keyalg RSA -keysize 2048 -validity 10000`
+  2. 設三個 repo secrets（`gh secret set <名稱> -R curtislo226/<repo>`，或網頁 Settings → Secrets and variables → Actions）：
+     - `ANDROID_KEYSTORE_BASE64`：keystore 檔案的 base64（PowerShell：`[Convert]::ToBase64String([IO.File]::ReadAllBytes("release.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64 -R curtislo226/<repo>`）
+     - `ANDROID_KEYSTORE_USER`：alias
+     - `ANDROID_KEYSTORE_PASSWORD`：密碼
+  3. 本機 release 建置用同一組值設環境變數 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`／`_USER`／`_PASSWORD`。
+- 換 Godot 版本時，`[android] sdk_packages` 跟著 Godot 要求的版本改（本機建置前的檢查與 CI 的安裝都讀它）。
 - 專案需要額外的 CI 步驟（例如 ElementPath 的整局試玩）：在自己的 workflow 另外加 job，不要改 `build_kit.yml`（重新安裝會蓋掉）。
 
 ## 上傳 itch.io
@@ -115,6 +220,8 @@ git tag 是唯一來源（`v0.4.2`）：
 - **結束代碼 0 不代表通過**：`test()` 用 `BuildTestVerdict` 判定，測試輸出裡**一定要有測試數量**（GUT 會自己印；自己寫的測試最後印「N / M 通過」），否則判失敗。輸出裡有 `SCRIPT ERROR`、`Parse Error`、`Failed to load script` 也判失敗。GUT 的 Risky／Pending 不算失敗（和 GUT 一樣）。
 - 需要「測試輸出檢查」這類專案專屬的把關：寫成專案自己的 GDScript 測試入口（像 GodotToolBox 的 `tools/run_all_tests.gd`），`test_args` 指向它。
 - 只支援 GDScript 專案（沒有 .NET 匯出）。
+- 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調。單一指令（例如 adb 卡住）沒有逾時，只有讀 logcat 的整體 `timeout`。
+- Android 只支援預建模板：Gradle build、Android plugin、自訂 AndroidManifest 不支援（preset 開了 Gradle build 會被擋）。
 
 ## 測試與 Demo
 
@@ -128,12 +235,56 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ## 遷移
 
+### 既有專案加手機目標（從任何舊版）
+
+只建 Web／Windows 的專案（godot-template 或 0.1.x 起的舊專案）要加 android／ios 時，照順序做；細節在 GodotToolBox 的 `sop/mobile_export/`（§2 專案設定、§4.1 升級）。
+
+1. **更新套件**（編輯器關著、在專案根目錄）：整個 `addons/build_kit/` 刪掉再從 GodotToolBox 複製（避免留下舊檔），`templates/` 裡的 `build.ps1`、`build.sh` 覆蓋到專案根目錄，`ci.yml` → `.github/workflows/build_kit.yml`、`setup-godot.yml` → `.github/actions/setup-godot/action.yml`。`build.sh` 第一次進 git 時 `git add build.sh` 後 `git update-index --chmod=+x build.sh`（`git ls-files -s build.sh` 要是 `100755`，否則 Mac 拒絕執行）。**不要**用 `install.gd -- --force`（會蓋掉 `build.cfg`）。專案改過 `build_kit.yml` 的話先看 diff。
+2. **App 識別碼**：`com.<github帳號>.<專案名小寫>`，Android 的 `package/unique_name` 與 iOS 的 `application/bundle_identifier` 用同一個（例：`com.curtislo226.kingsball`）。編輯器預設的 `com.example.$genname` 會被 `-Check` 擋。
+3. **專案設定**：`rendering/textures/vram_compression/import_etc2_astc=true`（手機目標必須開，`-Check` 會擋），之後 `--headless --path . --import` 重新匯入、有變動的 `.import` 要 commit；方向 `display/window/handheld/orientation`（只橫向用 `4`）。
+4. **Android preset**：編輯器「專案 → 匯出 → 新增 → Android」，名稱和 `[presets] android` 一樣（`Android`）。要改：`package/unique_name`（App 識別碼）、`package/name`（遊戲名）、`gradle_build/use_gradle_build=false`、architectures `arm64-v8a`＋`x86_64`、`screen/immersive_mode=true`、App 圖示。存檔時 Godot 會順便改到其他 preset，一起 commit。**iOS preset 由 Mac Agent 在 Mac 上加**（`docs/mac_agent_handoff.md`），Windows 這邊不用先有。
+5. **`build.cfg`**（其他段落不動；註解寫在自己的一行）：
+   ```ini
+   [build]
+   targets=PackedStringArray("web", "windows", "android", "ios")
+
+   [presets]
+   android="Android"
+   ios="iOS"
+
+   [android]
+   sdk_packages=PackedStringArray("platform-tools", "build-tools;36.1.0", "platforms;android-36")
+
+   [itch]
+   android=""
+   ios=""
+   ```
+   要本機裝置測試時再加 `[device_test]`（見上面「本機裝置測試」）。`[presets]`／`[itch]` 的 android、ios 先寫著沒關係——只有列在 `targets` 的平台才會檢查 preset；**preset 還沒做好就不要先把 android 加進 `targets`**，否則 `./build.ps1` 會失敗（godot-template 就是這樣：段落寫好、`targets` 維持 web、windows）。
+6. **檢查與建置**：`./build.ps1 -Target android -DebugBuild -Check` → `./build.ps1 -Target android -DebugBuild` → 裝到模擬器（或 `-DeviceTest`）。加了 android 之後，不加 `-DebugBuild` 的 `./build.ps1`／`-Check` 會因為沒有 release keystore 失敗；桌面版用 `-Target web`／`-Target windows`。工具鏈（SDK、JDK、debug keystore、模擬器）沒裝時 `-Check` 會說缺什麼、指向 SOP 哪一段。
+
+### 各版本
+
+- **0.4.1 → 0.5.0**（本機裝置測試）：複製整個 `addons/build_kit/`（多了 `build_device.gd`），`build.ps1` 從 `templates/build.ps1` 覆蓋（多了 `-DeviceTest`、`-Device`），`build.sh` 從 `templates/build.sh` 覆蓋（只改註解）。
+  `build.cfg` 不用改也能跑（預設 `launch`、`wait:5`）；要裝置測試時加 `[device_test]`（`steps`、`launch_args`、`timeout`，見樣板與上面「本機裝置測試」），App 在 log 印 `N / M 通過`。沒用裝置測試的專案行為不變。
+- **0.4.0 → 0.4.1**（artifact 上傳失敗只警告）：複製整個 `addons/build_kit/`，`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`。`build.cfg` 不用改。
+- **0.3.0 → 0.4.0**（CI 建 Android）：複製整個 `addons/build_kit/`，`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`。`build.cfg` 加 `[android] sdk_packages`（沒寫時用 4.8-dev6 的預設值）。
+  CI 的 build job 改成 `--no-mobile --if-configured`：沒有 Web 的專案每次 push 不會再失敗。
+- **0.2.0 → 0.3.0**（加 ios、Mac 的 build.sh）：複製整個 `addons/build_kit/`（多了 `build_toolchain.gd`、`build_ios.gd`），`build.ps1` 從 `templates/build.ps1` 覆蓋，`templates/build.sh` 複製到專案根目錄（或 `install.gd` 只會補上不存在的檔案）。
+  有 android 的專案：`BuildAndroid.problems()` 不再需要專案路徑；ETC2/ASTC 改由 preset 檢查回報（訊息相同）。程式沒有直接呼叫它們的話不用改。
+  要加 iOS：`build.cfg` 的 `targets` 加 `"ios"`、`[presets] ios="iOS"`、`[itch] ios=""`；iOS preset 由 Mac Agent 在 Mac 上加（`docs/mac_agent_handoff.md`）。
+- **0.1.3 → 0.2.0**（加手機目標 android）：複製整個 `addons/build_kit/`（多了 `build_android.gd`），`build.ps1` 從 `templates/build.ps1` 覆蓋（`-Target` 多了 `android`）。
+  只建 Web／Windows 的專案不用改 `build.cfg`，行為不變。要加 Android：照上面「Android（手機目標）」做，`build.cfg` 加 `android` target、`[presets] android="Android"`、`[itch] android=""`。
 - **0.1.2 → 0.1.3**：複製整個 `addons/build_kit/`（多了 `build_test_verdict.gd`）。先跑一次 `./build.ps1 -TestsOnly`：輸出要出現「測試通過（N / M 項）」。
   如果變成「沒有測試結果」，代表 `test_args` 跑的東西沒有印出測試數量——在測試入口最後印「N / M 通過」。
   2026-11-27 已用目前的輸出確認：ElementPath（`tools/run_gut.gd`，1378 項）、KingsBall（GUT，88 項）都會判為通過，不用改。
 
 ## 版本紀錄
 
+- 0.5.0：本機 Android 裝置測試（`-DeviceTest`／`--device-test`、`-Device`／`--device=`）：建置 → adb 安裝 → 專案在 `[device_test]` 宣告的步驟（launch、wait、wait_log、force_stop、home、clear_data、tap、swipe）→ 讀 logcat 用 `BuildTestVerdict` 判定，結束代碼 0／1；找不到 adb、沒有裝置、unauthorized 時明確失敗並指向 SOP；adb server 被別的工具重啟（offline、authorizing）時等最多 30 秒再重跑。啟動參數用 run-as 寫到 App 的 `user://build_kit_launch_args.txt`（Godot 4.8 的 Android 模板不收 intent 參數），App 用 `BuildDevice.received_launch_args()` 讀。`BuildDevice`（adb 透過可替換的 `Runner`）、`BuildAndroid.adb_path()`、`BuildPresets.option()`。MobileTest 用清單的自動模式驗收（GodotToolBox#16）。
+- 0.4.1：CI 的 `upload-artifact` 步驟（build job 的 zip、Android 的 debug／release APK）上傳失敗只印 `::warning::`、不讓 job 失敗（GitHub 額度用完時；本機建置是主要驗收迴路，建不出成品照樣失敗）；`--no-mobile`／`--if-configured` 篩完沒有平台時的訊息改成逐一說明每個平台為什麼這次不建。
+- 0.4.0：CI 建 Android（手動勾選或 tag 才跑；debug APK 一定建，release 要有使用者設定的 keystore secrets，沒有時略過並警告）；`[android] sdk_packages`（本機建置前檢查有沒有裝、CI 照它安裝）；debug keystore 可用 `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`；`build.gd` 的 `--no-mobile`、`--if-configured`（沒有要建的平台時略過、結束代碼 0）。
+- 0.3.0：手機目標 `ios`（只在 macOS 上能建；其他系統沒指定平台時略過、指定時明確拒絕）、Mac 的 `build.sh`、Mac Agent 交接文件。Deep module 檢討後重構：手機目標共用 `BuildToolchain` 介面（`BuildPipeline.toolchains`），Android 的字串收回 `BuildAndroid`，平台名稱表集中在 `BuildConfig.PLATFORMS`，ETC2/ASTC 改在 `BuildPresets` 檢查（android、ios 共用）。
+- 0.2.0：手機目標 `android`（預建模板匯出 APK、`<name>-<版本>-android.apk`、debug／release keystore、建置前檢查工具鏈並指向 SOP）；`check()` 多一個 `debug` 參數（有 android 時決定檢查哪個 keystore）。在 MobileTest 實際建出 APK、裝到模擬器啟動。
 - 0.1.3：`test()` 不再只看結束代碼，改用 `BuildTestVerdict`（要有測試數量且全過、沒有腳本錯誤）；原本測試行程沒跑完、但回傳 0 時也算通過。
 - 0.1.2：install 不需要先匯入專案；`export_presets.cfg` 沒進 git 改成提醒（不擋本機建置）；清理舊建置只動 build_kit 自己的資料夾（ElementPath 遷移時發現）。
 - 0.1.1：`prune_dirs`／`shipped_dirs` 寫相對路徑（`assets/`）也從專案根目錄算（KingsBall 安裝時發現）。

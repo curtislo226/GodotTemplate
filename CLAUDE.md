@@ -51,6 +51,10 @@ Versions come from git tags (`v0.1.0`). Details: `addons/build_kit/README.md`.
 When the user wants to upload to itch.io, remind them to set the `BUTLER_API_KEY` secret themselves
 (never handle the key) and give them the README's "上傳 itch.io" steps.
 
+加手機目標（Android／iOS）：照根目錄 `README.md` 的「加手機目標」與 GodotToolBox 的 `sop/mobile_export/`（`/mobile-export` skill）。
+`targets` 預設只有 web、windows——先做 Android preset（App 識別碼 `com.<github帳號>.<專案名小寫>`、只橫向、ETC2/ASTC）再加 `android`、`ios`。
+keystore 密碼、Apple ID 由使用者自己處理，Agent 不經手。
+
 ---
 
 ## What `/godot-bootstrap` will add to this file

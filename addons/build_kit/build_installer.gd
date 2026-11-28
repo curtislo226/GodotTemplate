@@ -6,6 +6,7 @@ const TEMPLATES: String = "res://addons/build_kit/templates/"
 ## 樣板 → 專案裡的位置
 const COPIES: Dictionary = {
 	"build.ps1": "build.ps1",
+	"build.sh": "build.sh",
 	"ci.yml": ".github/workflows/build_kit.yml",
 	"setup-godot.yml": ".github/actions/setup-godot/action.yml",
 	"build.cfg": "build.cfg",
@@ -31,6 +32,8 @@ static func install(root: String, project_name: String, godot_version: String, f
 			continue
 		file.store_string(text)
 		file.close()
+		if template.ends_with(".sh") and OS.get_name() != "Windows":
+			OS.execute("chmod", PackedStringArray(["+x", target]))   # Windows 上寫的：在 Mac 用 bash ./build.sh 執行
 		done.append("寫入：%s" % COPIES[template])
 	var added: PackedStringArray = _extend_gitignore(root.path_join(".gitignore"))
 	if not added.is_empty():

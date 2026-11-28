@@ -4,16 +4,20 @@ class_name BuildConfig
 extends RefCounted
 
 const PATH: String = "res://build.cfg"
-const TARGETS: PackedStringArray = ["web", "windows"]
+## 平台 → Godot 的匯出平台名稱（export_presets.cfg 的 platform）。平台清單只有這一份。
+const PLATFORMS: Dictionary[String, String] = {"web": "Web", "windows": "Windows Desktop", "android": "Android", "ios": "iOS"}
+const TARGETS: PackedStringArray = ["web", "windows", "android", "ios"]
+## 手機目標：要先過這台機器的工具鏈檢查（BuildToolchain），專案要開 ETC2/ASTC
+const MOBILE_TARGETS: PackedStringArray = ["android", "ios"]
 
 ## 輸出檔名的前綴（ElementPath → ElementPath-0.4.2-windows.zip）
 var name: String = ""
 ## 4.8-dev6、4.8-stable…（下載 Godot 與匯出模板用）
 var godot_version: String = ""
-## 要建的平台：web、windows
+## 要建的平台：web、windows、android、ios（ios 只在 Mac 上建得了）
 var targets: PackedStringArray = PackedStringArray(["web", "windows"])
 ## 平台 → export_presets.cfg 裡的 preset 名稱
-var presets: Dictionary = {"web": "Web", "windows": "Windows"}
+var presets: Dictionary = {"web": "Web", "windows": "Windows", "android": "Android", "ios": "iOS"}
 ## 跑測試：傳給 Godot 的參數（前面自動加 --headless --path <專案>）；空 = 不跑
 var test_args: PackedStringArray = PackedStringArray()
 ## 跑測試時設定的環境變數（[test_env] 區段，例如 EP_TEST_LANGUAGE="en"）
@@ -28,10 +32,18 @@ var exclude: PackedStringArray = PackedStringArray(["dev/*", "tests/*", "tools/*
 var prune_dirs: PackedStringArray = PackedStringArray()
 ## 出貨內容的起點（除了主場景、autoload、翻譯、圖示之外）；用來判斷 prune_dirs 裡哪些檔案有被用到
 var shipped_dirs: PackedStringArray = PackedStringArray()
+## Android 匯出要的 SDK 套件（sdkmanager 的名稱）：本機建置前檢查有沒有裝、CI 照它安裝。版本由 Godot 決定（4.8-dev6：build-tools 36.1.0、android-36）
+var android_sdk_packages: PackedStringArray = PackedStringArray(["platform-tools", "build-tools;36.1.0", "platforms;android-36"])
+## 本機裝置測試（--device-test）：裝好 APK 後在裝置上依序執行的步驟（BuildDevice.STEPS）
+var device_steps: PackedStringArray = BuildDevice.DEFAULT_STEPS.duplicate()
+## 裝置測試 launch 步驟的啟動參數（App 用 OS.get_cmdline_args() 讀；例：MobileTest 的 --checklist-auto）
+var device_launch_args: PackedStringArray = PackedStringArray()
+## 步驟做完後，最多等幾秒讓 logcat 出現全過的測試數量行
+var device_timeout: float = 60.0
 ## itch.io：user/game；空 = 不上傳
 var itch_target: String = ""
 ## 平台 → itch channel；某個平台的 channel 留空 = 那個平台不上傳
-var itch_channels: Dictionary = {"web": "html5", "windows": "windows"}
+var itch_channels: Dictionary = {"web": "html5", "windows": "windows", "android": "", "ios": ""}
 
 ## build_kit 自己不出貨的部分；一律排除（不從 build.cfg 讀）
 var kit_excludes: PackedStringArray = PackedStringArray(["addons/build_kit/tools/*", "addons/build_kit/templates/*", "addons/build_kit/tests/*"])
@@ -61,6 +73,10 @@ static func load_from(cfg_path: String = PATH) -> BuildConfig:
 	config.prune_dirs = _res_dirs(PackedStringArray(file.get_value("export", "prune_dirs", config.prune_dirs)))
 	config.shipped_dirs = _res_dirs(PackedStringArray(file.get_value("export", "shipped_dirs", config.shipped_dirs)))
 	config.itch_target = String(file.get_value("itch", "target", ""))
+	config.android_sdk_packages = PackedStringArray(file.get_value("android", "sdk_packages", config.android_sdk_packages))
+	config.device_steps = PackedStringArray(file.get_value("device_test", "steps", config.device_steps))
+	config.device_launch_args = PackedStringArray(file.get_value("device_test", "launch_args", config.device_launch_args))
+	config.device_timeout = float(file.get_value("device_test", "timeout", config.device_timeout))
 	if file.has_section("test_env"):
 		for key: String in file.get_section_keys("test_env"):
 			config.test_env[key] = str(file.get_value("test_env", key))
@@ -109,6 +125,21 @@ func problems() -> PackedStringArray:
 		found.append("[build] keep_builds 至少要 1")
 	if not itch_target.is_empty() and not RegEx.create_from_string(r"^[\w-]+/[\w-]+$").search(itch_target):
 		found.append("[itch] target「%s」格式不對（例：curtislo226/kings-ball）" % itch_target)
+	found.append_array(BuildDevice.step_problems(device_steps))
+	found.append_array(BuildDevice.launch_arg_problems(device_launch_args))
+	if device_timeout <= 0.0:
+		found.append("[device_test] timeout 要大於 0 秒")
+	return found
+
+
+## 要建的平台（命令列的 --no-mobile、--if-configured 用）：requested 空 = build.cfg 的 targets；
+## no_mobile 拿掉手機目標（CI 的桌面建置）；if_configured 拿掉 build.cfg 沒列的（CI 每次 push 的 Web 檢查，沒有 Web 的專案就不建）。
+func select(requested: PackedStringArray, no_mobile: bool, if_configured: bool) -> PackedStringArray:
+	var found: PackedStringArray = PackedStringArray()
+	for target: String in (requested if not requested.is_empty() else targets):
+		if (no_mobile and MOBILE_TARGETS.has(target)) or (if_configured and not targets.has(target)):
+			continue
+		found.append(target)
 	return found
 
 

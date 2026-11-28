@@ -2,6 +2,10 @@
 #   每次 push：跑測試、匯出 Web 確認還能建（不留成品）
 #   推上 main：匯出所有平台，成品保留 1 天
 #   打 v* tag：正式建置、建立 GitHub Release；build.cfg 有 [itch] target 且設了 BUTLER_API_KEY 時上傳 itch.io
+#   Android（build.cfg 的 targets 有 android）：只在手動執行勾「Build Android」或打 v* tag 時建（省分鐘數）。
+#     debug APK 一定建（臨時 debug keystore），保留 3 天；有 ANDROID_KEYSTORE_* secrets 時另外建 release APK，tag 時附在 Release
+#   artifact 上傳失敗（例：帳號的 artifact 儲存配額用完）只印警告、不讓建置失敗；本機建置才是主要驗收迴路。建不出成品照樣失敗
+#   iOS 不在 CI 建（GitHub 的 macOS runner 分鐘數按 10 倍計），由 Mac Agent 在 iOS 建置機上建
 name: Build
 
 on:
@@ -10,6 +14,10 @@ on:
     inputs:
       upload:
         description: Also upload to itch.io
+        type: boolean
+        default: false
+      android:
+        description: Build Android (debug APK; release APK too when the keystore secrets are set)
         type: boolean
         default: false
 
@@ -49,16 +57,22 @@ jobs:
           templates: "true"
       - name: Build
         id: build
-        run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --target=${{ env.FULL == ''true'' && ''all'' || ''web'' }}'
+        run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --no-mobile --if-configured --target=${{ env.FULL == ''true'' && ''all'' || ''web'' }}'
       - name: Keep the builds
-        if: env.FULL == 'true'
+        id: keep_builds
+        if: env.FULL == 'true' && steps.build.outputs.dir != ''
+        # artifact 只是方便下載；上傳失敗（常見是帳號的 artifact 儲存配額用完）不讓 job 失敗，本機建置才是主要驗收迴路
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-${{ steps.build.outputs.version_file }}
           path: ${{ steps.build.outputs.dir }}/*.zip
           retention-days: 1
+      - name: Builds not kept
+        if: steps.keep_builds.outcome == 'failure'
+        run: echo "::warning::建置的 zip 沒有存成 artifact（上傳失敗，常見原因是帳號的 artifact 儲存配額用完）。zip 其實有建出來，建置本身沒問題；要拿成品請在本機用 ./build.ps1 建"
       - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && steps.build.outputs.dir != ''
         env:
           GH_TOKEN: ${{ github.token }}
           DIR: ${{ steps.build.outputs.dir }}
@@ -88,3 +102,116 @@ jobs:
           chmod +x butler/butler
           if [ -n "$WEB_DIR" ] && [ -n "$WEB_CHANNEL" ]; then ./butler/butler push "$WEB_DIR" "${TARGET}:${WEB_CHANNEL}" --userversion "$VERSION"; fi
           if [ -n "$WINDOWS_DIR" ] && [ -n "$WINDOWS_CHANNEL" ]; then ./butler/butler push "$WINDOWS_DIR" "${TARGET}:${WINDOWS_CHANNEL}" --userversion "$VERSION"; fi
+
+  android:
+    needs: build
+    if: (github.event_name == 'workflow_dispatch' && inputs.android) || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: wants
+        run: |
+          set -euo pipefail
+          if grep -Eq '^[[:space:]]*targets[[:space:]]*=.*"android"' build.cfg; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::build.cfg 的 targets 沒有 android，略過 Android 建置"
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: godot
+        if: steps.wants.outputs.android == 'true'
+        uses: ./.github/actions/setup-godot
+        with:
+          templates: "true"
+      - uses: actions/setup-java@v5
+        if: steps.wants.outputs.android == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK packages
+        if: steps.wants.outputs.android == 'true'
+        run: |
+          set -euo pipefail
+          # build.cfg 的 [android] sdk_packages（runner 已經裝好 Android SDK 與 cmdline-tools，ANDROID_HOME 有設定）
+          line="$(sed -n 's/^[[:space:]]*sdk_packages[[:space:]]*=[[:space:]]*PackedStringArray(\(.*\)).*/\1/p' build.cfg | head -n 1)"
+          if [ -z "$line" ]; then line='"platform-tools", "build-tools;36.1.0", "platforms;android-36"'; fi
+          mapfile -t packages < <(grep -o '"[^"]*"' <<< "$line" | tr -d '"')
+          echo "安裝：${packages[*]}"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${packages[@]}" > "${RUNNER_TEMP}/sdkmanager.log" || { tail -n 40 "${RUNNER_TEMP}/sdkmanager.log"; exit 1; }
+      - name: Debug keystore
+        if: steps.wants.outputs.android == 'true'
+        run: |
+          set -euo pipefail
+          # debug keystore 不是秘密，每次臨時產生（Godot 不會自己產生）
+          keytool -genkeypair -keystore "${RUNNER_TEMP}/debug.keystore" -storepass android -alias androiddebugkey -keypass android             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=${RUNNER_TEMP}/debug.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android"
+          } >> "$GITHUB_ENV"
+      - name: Build debug APK
+        id: debug
+        if: steps.wants.outputs.android == 'true'
+        run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --target=android --debug'
+      - name: Keep the debug APK
+        id: keep_debug
+        if: steps.wants.outputs.android == 'true'
+        # 上傳失敗只警告（見 build job 的 Keep the builds）；建不出 APK 時上一步就已經失敗
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-debug-${{ steps.debug.outputs.version_file }}
+          path: ${{ steps.debug.outputs.android_apk }}
+          retention-days: 3
+      - name: Debug APK not kept
+        if: steps.keep_debug.outcome == 'failure'
+        run: echo "::warning::debug APK 沒有存成 artifact（上傳失敗，常見原因是帳號的 artifact 儲存配額用完）。APK 其實有建出來，建置本身沒問題；要拿 APK 請在本機用 ./build.ps1 -Target android -DebugBuild 建"
+      - name: Release keystore
+        id: keystore
+        if: steps.wants.outputs.android == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_USER" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::沒有設定 ANDROID_KEYSTORE_BASE64／ANDROID_KEYSTORE_USER／ANDROID_KEYSTORE_PASSWORD secrets，略過 release APK（步驟見 addons/build_kit/README.md「CI 的 Android」）"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base64 -d <<< "$KEYSTORE_BASE64" > "${RUNNER_TEMP}/release.keystore"
+          {
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=${RUNNER_TEMP}/release.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=${KEYSTORE_USER}"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=${KEYSTORE_PASSWORD}"
+          } >> "$GITHUB_ENV"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+      - name: Build release APK
+        id: release
+        if: steps.keystore.outputs.release == 'true'
+        run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --target=android'
+      - name: Keep the release APK
+        id: keep_release
+        if: steps.keystore.outputs.release == 'true'
+        # 上傳失敗只警告（見 build job 的 Keep the builds）；tag 時 APK 仍會附在 GitHub Release
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ steps.release.outputs.version_file }}
+          path: ${{ steps.release.outputs.android_apk }}
+          retention-days: 3
+      - name: Release APK not kept
+        if: steps.keep_release.outcome == 'failure'
+        run: echo "::warning::release APK 沒有存成 artifact（上傳失敗，常見原因是帳號的 artifact 儲存配額用完）。APK 其實有建出來，建置本身沒問題；要拿 APK 請在本機用 ./build.ps1 -Target android 建"
+      - name: Attach to the GitHub Release
+        if: steps.keystore.outputs.release == 'true' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.release.outputs.android_apk }}
+        run: gh release upload "$GITHUB_REF_NAME" "$APK" --clobber
