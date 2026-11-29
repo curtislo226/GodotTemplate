@@ -226,10 +226,12 @@ git tag 是唯一來源（`v0.4.2`）：
 ## 測試與 Demo
 
 ```
-godot --headless --path . -s res://addons/build_kit/tests/build_kit_tests.gd     # 不真的匯出
+godot --headless --path . -s res://addons/build_kit/tests/build_pipeline_tests.gd   # 一個模組的測試（不真的匯出）
 ./build.ps1                                                                      # 真的建一次（GodotToolBox 自己）
 godot --path . -- --demo=build_kit
 ```
+
+測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、Runner）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
 
 Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、排除清單），不會真的匯出。
 
@@ -264,6 +266,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.5.1 → 0.5.2**（測試拆檔，行為不變）：先**刪掉整個舊的 `addons/build_kit/`** 再複製（只覆蓋的話舊的 `tests/build_kit_tests.gd` 會留著）；`build.ps1`、`build.sh`、`build.cfg` 不用動。專案自己的測試總管若登記了 `build_kit_tests.gd`，改成六支新檔名。
 - **0.5.0 → 0.5.1**（adb 不會卡死）：整個 `addons/build_kit/` 換掉即可；`build.ps1`、`build.sh`、`build.cfg` 不用動。
 - **0.4.1 → 0.5.0**（本機裝置測試）：複製整個 `addons/build_kit/`（多了 `build_device.gd`），`build.ps1` 從 `templates/build.ps1` 覆蓋（多了 `-DeviceTest`、`-Device`），`build.sh` 從 `templates/build.sh` 覆蓋（只改註解）。
   `build.cfg` 不用改也能跑（預設 `launch`、`wait:5`）；要裝置測試時加 `[device_test]`（`steps`、`launch_args`、`timeout`，見樣板與上面「本機裝置測試」），App 在 log 印 `N / M 通過`。沒用裝置測試的專案行為不變。
@@ -281,6 +284,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ## 版本紀錄
 
+- 0.5.2：測試依模組拆檔，行為不變（#37）。原本一支 `tests/build_kit_tests.gd` 拆成六支＋共用基底 `build_kit_test_base.gd`（見「測試與 Demo」），檢查數不變（148 項）。
 - 0.5.1：裝置測試的 adb 呼叫不會因為 stderr 塞滿而卡死：`BuildDevice.Runner.run` 改成邊等程序結束邊輪流讀 stdout 與 stderr（非阻塞，原本先讀 stdout 到結束再讀 stderr，adb 往 stderr 寫超過管線緩衝區就永遠不結束）；單次呼叫逾時 `Runner.timeout`（預設 `BuildDevice.CALL_TIMEOUT` = 120 秒），超時 `OS.kill`、結束代碼 -1、訊息指向 `sop/mobile_export`。測試用真的子程序（`tests/fixture/noisy.gd`、`runner_probe.gd`，測試自己有逾時保護）（GodotToolBox#30）。
 - 0.5.0：本機 Android 裝置測試（`-DeviceTest`／`--device-test`、`-Device`／`--device=`）：建置 → adb 安裝 → 專案在 `[device_test]` 宣告的步驟（launch、wait、wait_log、force_stop、home、clear_data、tap、swipe）→ 讀 logcat 用 `BuildTestVerdict` 判定，結束代碼 0／1；找不到 adb、沒有裝置、unauthorized 時明確失敗並指向 SOP；adb server 被別的工具重啟（offline、authorizing）時等最多 30 秒再重跑。啟動參數用 run-as 寫到 App 的 `user://build_kit_launch_args.txt`（Godot 4.8 的 Android 模板不收 intent 參數），App 用 `BuildDevice.received_launch_args()` 讀。`BuildDevice`（adb 透過可替換的 `Runner`）、`BuildAndroid.adb_path()`、`BuildPresets.option()`。MobileTest 用清單的自動模式驗收（GodotToolBox#16）。
 - 0.4.1：CI 的 `upload-artifact` 步驟（build job 的 zip、Android 的 debug／release APK）上傳失敗只印 `::warning::`、不讓 job 失敗（GitHub 額度用完時；本機建置是主要驗收迴路，建不出成品照樣失敗）；`--no-mobile`／`--if-configured` 篩完沒有平台時的訊息改成逐一說明每個平台為什麼這次不建。

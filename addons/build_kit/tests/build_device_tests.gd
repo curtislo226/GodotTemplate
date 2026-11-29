@@ -1,0 +1,177 @@
+## BuildDevice（Android 裝置測試：步驟、選裝置、adb 流程、logcat 判定）與真的 BuildDevice.Runner（子行程、逾時）的測試。
+## 執行：godot --headless --path . -s res://addons/build_kit/tests/build_device_tests.gd
+extends "res://addons/build_kit/tests/build_kit_test_base.gd"
+
+
+func _run() -> void:
+	_test_device()
+	_test_runner()
+
+
+func _test_device() -> void:
+	print("[BuildDevice]")
+	var steps: PackedStringArray = PackedStringArray(["clear_data", "launch", "wait:3", "wait_log:通過,30", "force_stop", "launch", "wait:2.5",
+		"tap:0.8,0.3", "swipe:0.7,0.3,0.9,0.5", "swipe:0,0,1,1,800", "home", "launch"])
+	_check(BuildDevice.step_problems(steps).is_empty(), "每種步驟都認得、參數格式對：%s" % BuildDevice.step_problems(steps))
+	var all: String = "\n".join(BuildDevice.step_problems(PackedStringArray(["launch", "reboot"])))
+	_check(all.contains("「reboot」") and all.contains("force_stop"), "不認得的步驟名稱 → 指出哪一個、列出認得的")
+	var bad: PackedStringArray = PackedStringArray(["wait", "wait:0", "wait:abc", "tap:1.5,0.2", "swipe:0,0,1", "home:3", "swipe:0,0,1,1,0",
+		"wait_log:通過", "wait_log:,10", "wait_log:通過,0"])
+	_check(BuildDevice.step_problems(bad).size() == bad.size(),
+		"參數錯（wait 沒秒數、0 秒、不是數字、座標超出 0–1、swipe 少座標、不收參數的步驟帶參數、0 毫秒、wait_log 少秒數或文字）每個都指出來")
+	_check(not BuildDevice.step_problems(PackedStringArray()).is_empty(), "步驟是空的 → 問題")
+	var config: BuildConfig = _config({"steps": "PackedStringArray(\"launch\", \"jump\")", "launch_args": "PackedStringArray(\"--a b\")"})
+	all = "\n".join(config.problems())
+	_check(all.contains("「jump」") and all.contains("launch_args"), "build.cfg 的 [device_test]：錯的步驟名稱、有空白的啟動參數 → 設定問題（-Check 就擋下、不會建完才發現）")
+	config = _config()
+	_check(config.device_steps == BuildDevice.DEFAULT_STEPS and config.device_timeout == 60.0 and config.device_launch_args.is_empty(),
+		"樣板的 [device_test]：launch、wait:5，等 60 秒")
+
+	var device := BuildDevice.new("adb", "com.x", FakeAdb.new([], "List of devices attached\n\n"))
+	var error: String = device.pick()
+	_check(error.contains("沒有開著的") and error.contains("sop/mobile_export"), "沒有裝置 → 明確失敗並指向 SOP")
+	device = BuildDevice.new("adb", "com.x", FakeAdb.new([], "* daemon started successfully\nList of devices attached\nemulator-5554\toffline\n"))
+	_check(device.pick().contains("offline") and device.serial.is_empty() and (device.runner as FakeAdb).clock >= BuildDevice.OFFLINE_WAIT,
+		"裝置一直 offline → 等 %d 秒後失敗並說明怎麼辦，不選它" % BuildDevice.OFFLINE_WAIT)
+	var reconnecting := FakeAdb.new().reply("devices", ["List of devices attached
+emulator-5554	offline
+",
+		"List of devices attached
+emulator-5554	authorizing
+", "List of devices attached
+emulator-5554	device
+"])
+	device = BuildDevice.new("adb", "com.x", reconnecting)
+	_check(device.pick().is_empty() and device.serial == "emulator-5554", "裝置暫時 offline → authorizing（adb server 被重啟）→ 等它變成 device 再選")
+	device = BuildDevice.new("adb", "com.x", FakeAdb.new([], "List of devices attached\nemulator-5554\tdevice\nR58M\tdevice\n"))
+	_check(device.pick().contains("-Device"), "有兩台、沒指定 → 要用 -Device 指定")
+	_check(device.pick("R58M").is_empty() and device.serial == "R58M", "指定 serial → 用那一台")
+	_check(device.pick("emulator-5556").contains("找不到裝置"), "指定的裝置不在 adb devices 裡")
+
+	var adb := FakeAdb.new()
+	var pipeline: BuildPipeline = _device_pipeline(adb)
+	DirAccess.remove_absolute(_dir.path_join("android/sdk/platform-tools/adb"))
+	var apk: String = _dir.path_join("Demo-android.apk")
+	_write(apk, "apk")
+	var result: BuildPipeline.Result = pipeline.device_test(apk)
+	all = "\n".join(result.lines)
+	_check(not result.ok and all.contains("找不到 adb") and all.contains("sop/mobile_export") and adb.calls.is_empty(),
+		"找不到 adb（SDK 裡沒有 platform-tools）→ 明確失敗並指向 SOP，不呼叫 adb")
+
+	adb = FakeAdb.new(["[checklist] PASS 一項\n8 / 8 通過\n[checklist] PERF fps=60.0"])
+	steps.remove_at(steps.find("wait_log:通過,30"))   # wait_log 另外測（要會變的 logcat）
+	pipeline = _device_pipeline(adb, {"steps": "PackedStringArray(\"%s\")" % "\", \"".join(steps), "launch_args": "PackedStringArray(\"--checklist-auto\")"})
+	result = pipeline.device_test(apk)
+	_check(result.ok and result.outputs.get("device_passed") == 8 and result.outputs.get("device_total") == 8 and result.outputs.get("device_serial") == "emulator-5554",
+		"logcat 最後的數量行 8 / 8 → 通過：%s" % result.lines)
+	var calls: String = "\n".join(adb.calls)
+	_check(adb.calls.size() > 3 and adb.calls[0] == "devices" and adb.calls[1] == "install -r " + apk and adb.calls[2] == "logcat -c"
+		and adb.calls[3] == "shell pm clear com.curtislo226.demo",
+		"順序：選裝置 → install -r → 清 logcat → 步驟（package 從 Android preset 的 package/unique_name）")
+	_check(adb.count("shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p com.curtislo226.demo") == 3
+		and adb.count("shell run-as com.curtislo226.demo sh -c 'mkdir -p files && rm -f files/build_kit_launch_args.txt && echo --checklist-auto >> files/build_kit_launch_args.txt'") == 3
+		and calls.contains("shell am force-stop com.curtislo226.demo") and calls.contains("shell input keyevent KEYCODE_HOME"),
+		"launch：先用 run-as 把啟動參數寫到 App 的 user://（Godot 的 Android 模板不收 intent 參數）再啟動；force_stop、home")
+	_check(adb.calls[adb.calls.size() - 1] == "shell run-as com.curtislo226.demo rm -f files/build_kit_launch_args.txt",
+		"測試結束時刪掉啟動參數檔（之後自己開 App 是完整清單）")
+	_check(calls.contains("shell input tap 1920 324") and calls.contains("shell input swipe 1680 324 2160 540 300") and calls.contains("shell input swipe 0 0 2400 1080 800"),
+		"tap／swipe 的比例換成目前方向的螢幕像素（橫向 2400×1080），swipe 預設 300 毫秒")
+	_check(is_equal_approx(adb.clock, 5.5) and adb.count("logcat -d") == 1, "wait 照秒數等；一讀到全過就停（不等到逾時）")
+
+	adb = FakeAdb.new(["舊的 1 / 2 通過
+", "舊的 1 / 2 通過
+[checklist] 開始
+", "舊的 1 / 2 通過
+[checklist] 開始
+0 / 2 通過
+", "2 / 2 通過"])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"wait_log:通過,30\")"}).device_test(apk)
+	_check(result.ok and is_equal_approx(adb.clock, 1.0), "wait_log：只看 launch 之後新印的 log，印出「通過」就往下（慢的模擬器不用猜秒數）")
+	adb = FakeAdb.new(["1 / 2 通過
+"])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"wait_log:通過,10\")"}).device_test(apk)
+	all = "
+".join(result.lines)
+	_check(not result.ok and all.contains("「wait_log:通過,10」") and adb.clock >= 10.0 and adb.clock <= 11.0, "wait_log：時間到還沒印出 → 失敗在那一步")
+	_write(_dir.path_join("args.txt"), "--checklist-auto
+--x=1
+")
+	_check(BuildDevice.received_launch_args(_dir.path_join("args.txt")) == PackedStringArray(["--checklist-auto", "--x=1"])
+		and BuildDevice.received_launch_args(_dir.path_join("none.txt")).is_empty(), "App 這邊讀得到啟動參數；沒有檔案 = 沒有參數")
+
+	adb = FakeAdb.new(["7 / 8 通過"])
+	result = _device_pipeline(adb, {"timeout": "10", "steps": "PackedStringArray(\"launch\")"}).device_test(apk)
+	all = "\n".join(result.lines)
+	_check(not result.ok and all.contains("7 / 8") and result.outputs.get("device_passed") == 7, "數量行 7 / 8（N ≠ M）→ 失敗")
+	_check(adb.clock >= 10.0 and adb.clock <= 10.0 + BuildDevice.POLL_SECONDS and all.contains("等了 10 秒"), "沒全過時讀到逾時就停（不會無限等），原因說等了幾秒")
+	result = _device_pipeline(FakeAdb.new(["[checklist] 開始\n[checklist] PASS 一項"]), {"timeout": "4"}).device_test(apk)
+	_check(not result.ok and "\n".join(result.lines).contains("沒有測試結果"), "logcat 沒有數量行 → 失敗")
+	adb = FakeAdb.new(["3 / 8 通過", "3 / 8 通過\n5 / 8 通過", "5 / 8 通過\n8 / 8 通過"])
+	result = _device_pipeline(adb, {"timeout": "2"}).device_test(apk)
+	all = "\n".join(result.lines)
+	_check(not result.ok and all.contains("等了 2 秒") and all.contains("5 / 8"), "逾時：時間到時還沒全過 → 失敗，用最後讀到的數量")
+	adb = FakeAdb.new(["3 / 8 通過", "3 / 8 通過\n5 / 8 通過", "5 / 8 通過\n8 / 8 通過"])
+	_check(_device_pipeline(adb, {"timeout": "30"}).device_test(apk).ok and adb.count("logcat -d") == 3, "還在跑（3 / 8 → 5 / 8 → 8 / 8）時繼續讀，全過就通過")
+	adb = FakeAdb.new(["USER SCRIPT ERROR: Invalid call\n8 / 8 通過"])
+	var verdict: BuildTestVerdict = BuildDevice.new("adb", "com.x", adb).wait_for_result(30.0)   # 不經過 pipeline：它會轉印 logcat，測試輸出就會有那個標記
+	_check(not verdict.ok and verdict.reason.contains("Invalid call") and adb.count("logcat -d") == 1, "logcat 有腳本錯誤的標記 → 馬上失敗")
+	adb = FakeAdb.new().reply("install", [[1, "adb: failed to install x.apk: INSTALL_FAILED_UPDATE_INCOMPATIBLE"]])
+	result = _device_pipeline(adb).device_test(apk)
+	_check(not result.ok and "\n".join(result.lines).contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") and adb.count("logcat") == 0, "adb install 失敗 → 失敗並帶 adb 的訊息，不跑步驟")
+	adb = FakeAdb.new().reply("shell am start", ["Error: Activity not started, unable to resolve Intent"])
+	result = _device_pipeline(adb).device_test(apk)
+	_check(not result.ok and "\n".join(result.lines).contains("「launch」") and adb.count("logcat -d") == 0, "啟動不了（am start 印 Error、結束代碼卻是 0）→ 失敗在那一步")
+	_check(not _device_pipeline(FakeAdb.new()).device_test(_dir.path_join("missing.apk")).ok, "APK 不存在 → 失敗")
+	adb = FakeAdb.new().reply("shell input keyevent", [[1, "adb.exe: device offline"], [0, ""]])
+	adb.reply("devices", ["List of devices attached\nemulator-5554\tdevice\n", "List of devices attached\nemulator-5554\toffline\n",
+		"List of devices attached\nemulator-5554\tdevice\n"])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"home\")"}).device_test(apk)
+	_check(result.ok and adb.count("shell input keyevent") == 2, "步驟中途 adb server 被重啟（device offline）→ 等裝置回來、重跑那個指令")
+
+
+## 真的 Runner（不是 FakeAdb）：在子行程（fixture/runner_probe.gd）裡跑，這裡自己有逾時保護——Runner 卡住時砍掉子行程、判失敗。
+func _test_runner() -> void:
+	print("[BuildDevice.Runner]")
+	var probe: Dictionary = _probe(["1200", "0", "60"], 90.0)
+	_check(int(probe.get("code", -99)) == 3 and probe.get("stdout", false) and int(probe.get("length", 0)) > 1200 * 1000,
+		"stderr 寫了 1.2 MB 再寫 stdout → 不會卡住、兩邊都收到、結束代碼照實回報：%s" % _probe_summary(probe))
+	probe = _probe(["0", "30", "2"], 25.0)
+	var tail: String = probe.get("tail", "")
+	_check(int(probe.get("code", 0)) != 0 and int(probe.get("msec", 99999)) < 15000 and tail.contains("逾時") and tail.contains("sop/mobile_export"),
+		"單次呼叫超過逾時（2 秒）→ 砍掉程序、回報失敗並指向 SOP：%s" % _probe_summary(probe))
+
+
+## 跑 runner_probe.gd，回傳它印的 PROBE JSON；超過 limit 秒就砍掉，回傳 {"hung": true}。
+func _probe(args: Array[String], limit: float) -> Dictionary:
+	var full: PackedStringArray = PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"-s", FIXTURE + "runner_probe.gd", "--"])
+	full.append_array(PackedStringArray(args))
+	var proc: Dictionary = OS.execute_with_pipe(OS.get_executable_path(), full, false)
+	if proc.is_empty():
+		return {"error": "無法啟動子行程"}
+	var pid: int = proc.pid
+	var bytes := PackedByteArray()
+	var deadline: int = Time.get_ticks_msec() + int(limit * 1000.0)
+	while OS.is_process_running(pid):
+		bytes.append_array((proc.stdio as FileAccess).get_buffer(65536))
+		bytes.append_array((proc.stderr as FileAccess).get_buffer(65536))
+		if Time.get_ticks_msec() > deadline:
+			OS.kill(pid)
+			return {"hung": true, "limit": limit}
+		OS.delay_msec(20)
+	bytes.append_array((proc.stdio as FileAccess).get_buffer(1 << 20))
+	for line: String in bytes.get_string_from_utf8().split("\n"):
+		if line.begins_with("PROBE "):
+			var parsed: Variant = JSON.parse_string(line.trim_prefix("PROBE "))
+			if parsed is Dictionary:
+				return parsed
+	return {"error": "沒有 PROBE 行：" + bytes.get_string_from_utf8().right(300)}
+
+
+func _probe_summary(probe: Dictionary) -> String:
+	if probe.get("hung", false):
+		return "卡住，%.0f 秒後砍掉" % float(probe.limit)
+	if probe.has("error"):
+		return String(probe.error).strip_edges()
+	return "結束代碼 %d、%d 字、stdout %s、%d 毫秒、結尾「%s」" % [int(probe.code), int(probe.length), "有" if probe.stdout else "沒有",
+		int(probe.msec), String(probe.tail).strip_edges().right(120)]
