@@ -30,20 +30,41 @@ const TRANSIENT_STATES: PackedStringArray = ["offline", "authorizing", "connecti
 const LOG_TAG: String = "godot"
 ## launch_args 寫到 App 的這個檔案（user:// = Android 的 files/）
 const LAUNCH_ARGS_FILE: String = "build_kit_launch_args.txt"
+## Runner 單次 adb 呼叫的逾時（秒）
+const CALL_TIMEOUT: float = 120.0
 
 
 ## adb 的執行、等待、時間。預設是真的；測試繼承它，回傳寫好的輸出、記錄被呼叫的指令、假的時鐘。
 class Runner:
+	## 單次呼叫最多幾秒（adb install 大的 APK 也夠）；超過就砍掉程序、回報失敗
+	var timeout: float = CALL_TIMEOUT
+
 	## [結束代碼, 輸出（stdout＋stderr，UTF-8）]。用 execute_with_pipe 讀原始位元組：OS.execute 在 Windows 會把中文變亂碼。
+	## 邊等程序結束邊輪流讀 stdout 與 stderr（非阻塞）：只讀一邊時，程序往另一邊寫滿管線緩衝區就會卡在寫入、永遠不結束。
+	## 超過 timeout 秒：OS.kill、結束代碼 -1、輸出結尾加上逾時說明。
 	func run(program: String, args: PackedStringArray) -> Array:
-		var info: Dictionary = OS.execute_with_pipe(program, args)
+		var info: Dictionary = OS.execute_with_pipe(program, args, false)
 		if info.is_empty():
 			return [-1, "無法執行 %s" % program]
 		var pid: int = int(info["pid"])
-		var bytes: PackedByteArray = _read_all(info["stdio"] as FileAccess)
-		bytes.append_array(_read_all(info.get("stderr") as FileAccess))
+		var stdio: FileAccess = info["stdio"]
+		var stderr: FileAccess = info.get("stderr")
+		var bytes := PackedByteArray()
+		var deadline: int = Time.get_ticks_msec() + int(timeout * 1000.0)
 		while OS.is_process_running(pid):
-			OS.delay_msec(10)
+			var before: int = bytes.size()
+			bytes.append_array(_drain(stdio))
+			bytes.append_array(_drain(stderr))
+			if Time.get_ticks_msec() > deadline:
+				OS.kill(pid)
+				bytes.append_array(_drain(stdio))
+				bytes.append_array(_drain(stderr))
+				return [-1, bytes.get_string_from_utf8() + "\n%s %s 超過 %.0f 秒沒有結束（逾時），已砍掉程序；見 %s" % [
+					program.get_file(), " ".join(args), timeout, BuildToolchain.SOP]]
+			if bytes.size() == before:   # 沒有新輸出才等，輸出很多時不拖慢
+				OS.delay_msec(10)
+		bytes.append_array(_drain(stdio))
+		bytes.append_array(_drain(stderr))
 		return [OS.get_process_exit_code(pid), bytes.get_string_from_utf8()]
 
 	func sleep(seconds: float) -> void:
@@ -53,10 +74,11 @@ class Runner:
 	func now() -> float:
 		return Time.get_ticks_msec() / 1000.0
 
-	func _read_all(pipe: FileAccess) -> PackedByteArray:
+	## 管線裡目前有的資料（非阻塞：沒有就回傳空的）
+	func _drain(pipe: FileAccess) -> PackedByteArray:
 		var bytes := PackedByteArray()
 		while pipe != null:
-			var chunk: PackedByteArray = pipe.get_buffer(4096)
+			var chunk: PackedByteArray = pipe.get_buffer(65536)
 			if chunk.is_empty():
 				break
 			bytes.append_array(chunk)

@@ -220,7 +220,7 @@ git tag 是唯一來源（`v0.4.2`）：
 - **結束代碼 0 不代表通過**：`test()` 用 `BuildTestVerdict` 判定，測試輸出裡**一定要有測試數量**（GUT 會自己印；自己寫的測試最後印「N / M 通過」），否則判失敗。輸出裡有 `SCRIPT ERROR`、`Parse Error`、`Failed to load script` 也判失敗。GUT 的 Risky／Pending 不算失敗（和 GUT 一樣）。
 - 需要「測試輸出檢查」這類專案專屬的把關：寫成專案自己的 GDScript 測試入口（像 GodotToolBox 的 `tools/run_all_tests.gd`），`test_args` 指向它。
 - 只支援 GDScript 專案（沒有 .NET 匯出）。
-- 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調。單一指令（例如 adb 卡住）沒有逾時，只有讀 logcat 的整體 `timeout`。
+- 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調。單次 adb 呼叫最多 120 秒（`BuildDevice.CALL_TIMEOUT`，`Runner.timeout` 可改），超過就砍掉程序、那一步失敗並指向 SOP；整體等 logcat 結果的時間是 `[device_test] timeout`。
 - Android 只支援預建模板：Gradle build、Android plugin、自訂 AndroidManifest 不支援（preset 開了 Gradle build 會被擋）。
 
 ## 測試與 Demo
@@ -264,6 +264,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.5.0 → 0.5.1**（adb 不會卡死）：整個 `addons/build_kit/` 換掉即可；`build.ps1`、`build.sh`、`build.cfg` 不用動。
 - **0.4.1 → 0.5.0**（本機裝置測試）：複製整個 `addons/build_kit/`（多了 `build_device.gd`），`build.ps1` 從 `templates/build.ps1` 覆蓋（多了 `-DeviceTest`、`-Device`），`build.sh` 從 `templates/build.sh` 覆蓋（只改註解）。
   `build.cfg` 不用改也能跑（預設 `launch`、`wait:5`）；要裝置測試時加 `[device_test]`（`steps`、`launch_args`、`timeout`，見樣板與上面「本機裝置測試」），App 在 log 印 `N / M 通過`。沒用裝置測試的專案行為不變。
 - **0.4.0 → 0.4.1**（artifact 上傳失敗只警告）：複製整個 `addons/build_kit/`，`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`。`build.cfg` 不用改。
@@ -280,6 +281,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ## 版本紀錄
 
+- 0.5.1：裝置測試的 adb 呼叫不會因為 stderr 塞滿而卡死：`BuildDevice.Runner.run` 改成邊等程序結束邊輪流讀 stdout 與 stderr（非阻塞，原本先讀 stdout 到結束再讀 stderr，adb 往 stderr 寫超過管線緩衝區就永遠不結束）；單次呼叫逾時 `Runner.timeout`（預設 `BuildDevice.CALL_TIMEOUT` = 120 秒），超時 `OS.kill`、結束代碼 -1、訊息指向 `sop/mobile_export`。測試用真的子程序（`tests/fixture/noisy.gd`、`runner_probe.gd`，測試自己有逾時保護）（GodotToolBox#30）。
 - 0.5.0：本機 Android 裝置測試（`-DeviceTest`／`--device-test`、`-Device`／`--device=`）：建置 → adb 安裝 → 專案在 `[device_test]` 宣告的步驟（launch、wait、wait_log、force_stop、home、clear_data、tap、swipe）→ 讀 logcat 用 `BuildTestVerdict` 判定，結束代碼 0／1；找不到 adb、沒有裝置、unauthorized 時明確失敗並指向 SOP；adb server 被別的工具重啟（offline、authorizing）時等最多 30 秒再重跑。啟動參數用 run-as 寫到 App 的 `user://build_kit_launch_args.txt`（Godot 4.8 的 Android 模板不收 intent 參數），App 用 `BuildDevice.received_launch_args()` 讀。`BuildDevice`（adb 透過可替換的 `Runner`）、`BuildAndroid.adb_path()`、`BuildPresets.option()`。MobileTest 用清單的自動模式驗收（GodotToolBox#16）。
 - 0.4.1：CI 的 `upload-artifact` 步驟（build job 的 zip、Android 的 debug／release APK）上傳失敗只印 `::warning::`、不讓 job 失敗（GitHub 額度用完時；本機建置是主要驗收迴路，建不出成品照樣失敗）；`--no-mobile`／`--if-configured` 篩完沒有平台時的訊息改成逐一說明每個平台為什麼這次不建。
 - 0.4.0：CI 建 Android（手動勾選或 tag 才跑；debug APK 一定建，release 要有使用者設定的 keystore secrets，沒有時略過並警告）；`[android] sdk_packages`（本機建置前檢查有沒有裝、CI 照它安裝）；debug keystore 可用 `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`；`build.gd` 的 `--no-mobile`、`--if-configured`（沒有要建的平台時略過、結束代碼 0）。

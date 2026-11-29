@@ -122,6 +122,7 @@ func _initialize() -> void:
 	_test_ios()
 	_test_pipeline()
 	_test_device()
+	_test_runner()
 	BuildPackager.remove_tree(_dir)
 	print("\n%d / %d 通過" % [_n - _fail, _n])
 	quit(1 if _fail > 0 else 0)
@@ -655,3 +656,51 @@ emulator-5554	device
 		"List of devices attached\nemulator-5554\tdevice\n"])
 	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"home\")"}).device_test(apk)
 	_check(result.ok and adb.count("shell input keyevent") == 2, "步驟中途 adb server 被重啟（device offline）→ 等裝置回來、重跑那個指令")
+
+
+## 真的 Runner（不是 FakeAdb）：在子行程（fixture/runner_probe.gd）裡跑，這裡自己有逾時保護——Runner 卡住時砍掉子行程、判失敗。
+func _test_runner() -> void:
+	print("[BuildDevice.Runner]")
+	var probe: Dictionary = _probe(["1200", "0", "60"], 90.0)
+	_check(int(probe.get("code", -99)) == 3 and probe.get("stdout", false) and int(probe.get("length", 0)) > 1200 * 1000,
+		"stderr 寫了 1.2 MB 再寫 stdout → 不會卡住、兩邊都收到、結束代碼照實回報：%s" % _probe_summary(probe))
+	probe = _probe(["0", "30", "2"], 25.0)
+	var tail: String = probe.get("tail", "")
+	_check(int(probe.get("code", 0)) != 0 and int(probe.get("msec", 99999)) < 15000 and tail.contains("逾時") and tail.contains("sop/mobile_export"),
+		"單次呼叫超過逾時（2 秒）→ 砍掉程序、回報失敗並指向 SOP：%s" % _probe_summary(probe))
+
+
+## 跑 runner_probe.gd，回傳它印的 PROBE JSON；超過 limit 秒就砍掉，回傳 {"hung": true}。
+func _probe(args: Array[String], limit: float) -> Dictionary:
+	var full: PackedStringArray = PackedStringArray(["--headless", "--path", ProjectSettings.globalize_path("res://"),
+		"-s", FIXTURE + "runner_probe.gd", "--"])
+	full.append_array(PackedStringArray(args))
+	var proc: Dictionary = OS.execute_with_pipe(OS.get_executable_path(), full, false)
+	if proc.is_empty():
+		return {"error": "無法啟動子行程"}
+	var pid: int = proc.pid
+	var bytes := PackedByteArray()
+	var deadline: int = Time.get_ticks_msec() + int(limit * 1000.0)
+	while OS.is_process_running(pid):
+		bytes.append_array((proc.stdio as FileAccess).get_buffer(65536))
+		bytes.append_array((proc.stderr as FileAccess).get_buffer(65536))
+		if Time.get_ticks_msec() > deadline:
+			OS.kill(pid)
+			return {"hung": true, "limit": limit}
+		OS.delay_msec(20)
+	bytes.append_array((proc.stdio as FileAccess).get_buffer(1 << 20))
+	for line: String in bytes.get_string_from_utf8().split("\n"):
+		if line.begins_with("PROBE "):
+			var parsed: Variant = JSON.parse_string(line.trim_prefix("PROBE "))
+			if parsed is Dictionary:
+				return parsed
+	return {"error": "沒有 PROBE 行：" + bytes.get_string_from_utf8().right(300)}
+
+
+func _probe_summary(probe: Dictionary) -> String:
+	if probe.get("hung", false):
+		return "卡住，%.0f 秒後砍掉" % float(probe.limit)
+	if probe.has("error"):
+		return String(probe.error).strip_edges()
+	return "結束代碼 %d、%d 字、stdout %s、%d 毫秒、結尾「%s」" % [int(probe.code), int(probe.length), "有" if probe.stdout else "沒有",
+		int(probe.msec), String(probe.tail).strip_edges().right(120)]
