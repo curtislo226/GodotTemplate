@@ -79,7 +79,7 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
    - `package/unique_name`：`com.<github帳號>.<專案名小寫>`（例：`com.curtislo226.kingsball`；Android 與 iOS 相同）
    - `gradle_build/use_gradle_build=false`
    - architectures：`arm64-v8a`（手機）＋`x86_64`（模擬器）
-   - 螢幕方向用專案設定 `display/window/handheld/orientation`（只橫向：`4` = sensor landscape）
+   - 螢幕方向用專案設定 `display/window/handheld/orientation`：選一個方向並鎖住（`4` = sensor landscape、`5` = sensor portrait；見 GodotToolBox 的 `sop/mobile_export` §2）
 3. 專案設定開 `rendering/textures/vram_compression/import_etc2_astc=true`（Android 匯出必須開）。
 4. `./build.ps1 -Target android -DebugBuild` → `build/<版本>-debug/android/<name>-<版本>-android.apk`，`adb install -r` 裝到模擬器。
 
@@ -241,7 +241,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 1. **更新套件**（編輯器關著、在專案根目錄）：整個 `addons/build_kit/` 刪掉再從 GodotToolBox 複製（避免留下舊檔），`templates/` 裡的 `build.ps1`、`build.sh` 覆蓋到專案根目錄，`ci.yml` → `.github/workflows/build_kit.yml`、`setup-godot.yml` → `.github/actions/setup-godot/action.yml`。`build.sh` 第一次進 git 時 `git add build.sh` 後 `git update-index --chmod=+x build.sh`（`git ls-files -s build.sh` 要是 `100755`，否則 Mac 拒絕執行）。**不要**用 `install.gd -- --force`（會蓋掉 `build.cfg`）。專案改過 `build_kit.yml` 的話先看 diff。
 2. **App 識別碼**：`com.<github帳號>.<專案名小寫>`，Android 的 `package/unique_name` 與 iOS 的 `application/bundle_identifier` 用同一個（例：`com.curtislo226.kingsball`）。編輯器預設的 `com.example.$genname` 會被 `-Check` 擋。
-3. **專案設定**：`rendering/textures/vram_compression/import_etc2_astc=true`（手機目標必須開，`-Check` 會擋），之後 `--headless --path . --import` 重新匯入、有變動的 `.import` 要 commit；方向 `display/window/handheld/orientation`（只橫向用 `4`）。
+3. **專案設定**：`rendering/textures/vram_compression/import_etc2_astc=true`（手機目標必須開，`-Check` 會擋），之後 `--headless --path . --import` 重新匯入、有變動的 `.import` 要 commit；方向 `display/window/handheld/orientation`（選一個方向並鎖住：橫式 `4`、直式 `5`）。
 4. **Android preset**：編輯器「專案 → 匯出 → 新增 → Android」，名稱和 `[presets] android` 一樣（`Android`）。要改：`package/unique_name`（App 識別碼）、`package/name`（遊戲名）、`gradle_build/use_gradle_build=false`、architectures `arm64-v8a`＋`x86_64`、`screen/immersive_mode=true`、App 圖示。存檔時 Godot 會順便改到其他 preset，一起 commit。**iOS preset 由 Mac Agent 在 Mac 上加**（`docs/mac_agent_handoff.md`），Windows 這邊不用先有。
 5. **`build.cfg`**（其他段落不動；註解寫在自己的一行）：
    ```ini

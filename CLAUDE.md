@@ -52,7 +52,8 @@ When the user wants to upload to itch.io, remind them to set the `BUTLER_API_KEY
 (never handle the key) and give them the README's "上傳 itch.io" steps.
 
 加手機目標（Android／iOS）：照根目錄 `README.md` 的「加手機目標」與 GodotToolBox 的 `sop/mobile_export/`（`/mobile-export` skill）。
-`targets` 預設只有 web、windows——先做 Android preset（App 識別碼 `com.<github帳號>.<專案名小寫>`、只橫向、ETC2/ASTC）再加 `android`、`ios`。
+`targets` 預設只有 web、windows——先做 Android preset（App 識別碼 `com.<github帳號>.<專案名小寫>`、ETC2/ASTC）再加 `android`、`ios`。
+方向由遊戲決定（`display/window/handheld/orientation`：4 = sensor landscape、5 = sensor portrait；見 GodotToolBox `sop/mobile_export` §2）。
 keystore 密碼、Apple ID 由使用者自己處理，Agent 不經手。
 
 ---

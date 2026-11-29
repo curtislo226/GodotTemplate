@@ -76,7 +76,7 @@ These are project-specific decisions and live in the `/godot-bootstrap` skill:
 
 1. **工具鏈**（每台電腦一次）：Android Studio、SDK 套件（`build.cfg` 的 `[android] sdk_packages`）、JDK 17 以上、debug keystore、模擬器——SOP §1。
 2. **App 識別碼**：`com.<github帳號>.<專案名小寫>`，Android 與 iOS 相同（例：`com.curtislo226.kingsball`）。
-3. **方向**：專案設定 `display/window/handheld/orientation=4`（只橫向，sensor landscape）；直式遊戲另外決定。
+3. **方向**：專案設定 `display/window/handheld/orientation`，由遊戲決定並鎖住（4 = sensor landscape、5 = sensor portrait）——SOP §2。
 4. **ETC2/ASTC**：專案設定 `rendering/textures/vram_compression/import_etc2_astc=true`，然後 `--headless --path . --import` 重新匯入，有變動的 `.import` 要 commit。
 5. **Android preset**：編輯器「專案 → 匯出 → 新增 → Android」，名稱 `Android`；`package/unique_name` = App 識別碼、`package/name` = 遊戲名、`gradle_build/use_gradle_build=false`、architectures `arm64-v8a`＋`x86_64`、`screen/immersive_mode=true`、App 圖示——SOP §2 第 5 點。
 6. **`build.cfg` 的 `targets`** 改成 `PackedStringArray("web", "windows", "android", "ios")`（ios 在 Windows 上自動略過；iOS preset 由 Mac Agent 在 Mac 上加）。
