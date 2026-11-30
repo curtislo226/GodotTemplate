@@ -1,5 +1,4 @@
-## 手機目標的工具鏈：這台機器能不能建、交給 Godot 匯出的檔名、產物是什麼。BuildAndroid、BuildIos 繼承它，
-## BuildPipeline 只透過這幾個方法使用（不寫 if target == "android"）。測試把 pipeline.toolchains 換成假的機器。
+## 手機目標的工具鏈介面（BuildAndroid、BuildIos 繼承）：這台機器能不能建、匯出檔名、產物是什麼。
 class_name BuildToolchain
 extends RefCounted
 

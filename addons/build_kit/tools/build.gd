@@ -92,7 +92,6 @@ func _device_test_misuse(device_test: bool, serial: String, mode: String, target
 
 
 ## 說明 --no-mobile／--if-configured 為什麼把每個要建的平台都拿掉了。
-## 例：「android, ios 是手機目標（--no-mobile 這次不建）」、「web 不在 build.cfg 的 targets（只有 android, ios；--if-configured 只建有列的）」。
 func _skip_reason(config: BuildConfig, requested: PackedStringArray, no_mobile: bool) -> String:
 	if requested.is_empty():
 		return "build.cfg 的 targets 是空的"

@@ -4,8 +4,8 @@
 #   打 v* tag：正式建置、建立 GitHub Release；build.cfg 有 [itch] target 且設了 BUTLER_API_KEY 時上傳 itch.io
 #   Android（build.cfg 的 targets 有 android）：只在手動執行勾「Build Android」或打 v* tag 時建（省分鐘數）。
 #     debug APK 一定建（臨時 debug keystore），保留 3 天；有 ANDROID_KEYSTORE_* secrets 時另外建 release APK，tag 時附在 Release
-#   artifact 上傳失敗（例：帳號的 artifact 儲存配額用完）只印警告、不讓建置失敗；本機建置才是主要驗收迴路。建不出成品照樣失敗
-#   iOS 不在 CI 建（GitHub 的 macOS runner 分鐘數按 10 倍計），由 Mac Agent 在 iOS 建置機上建
+#   artifact 上傳失敗只印警告；建不出成品照樣失敗
+#   iOS 不在 CI 建，由 Mac Agent 在 iOS 建置機上建
 name: Build
 
 on:
@@ -61,7 +61,6 @@ jobs:
       - name: Keep the builds
         id: keep_builds
         if: env.FULL == 'true' && steps.build.outputs.dir != ''
-        # artifact 只是方便下載；上傳失敗（常見是帳號的 artifact 儲存配額用完）不讓 job 失敗，本機建置才是主要驗收迴路
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -137,7 +136,7 @@ jobs:
         if: steps.wants.outputs.android == 'true'
         run: |
           set -euo pipefail
-          # build.cfg 的 [android] sdk_packages（runner 已經裝好 Android SDK 與 cmdline-tools，ANDROID_HOME 有設定）
+          # 照 build.cfg 的 [android] sdk_packages 安裝
           line="$(sed -n 's/^[[:space:]]*sdk_packages[[:space:]]*=[[:space:]]*PackedStringArray(\(.*\)).*/\1/p' build.cfg | head -n 1)"
           if [ -z "$line" ]; then line='"platform-tools", "build-tools;36.1.0", "platforms;android-36"'; fi
           mapfile -t packages < <(grep -o '"[^"]*"' <<< "$line" | tr -d '"')
@@ -147,7 +146,6 @@ jobs:
         if: steps.wants.outputs.android == 'true'
         run: |
           set -euo pipefail
-          # debug keystore 不是秘密，每次臨時產生（Godot 不會自己產生）
           keytool -genkeypair -keystore "${RUNNER_TEMP}/debug.keystore" -storepass android -alias androiddebugkey -keypass android             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
           {
             echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=${RUNNER_TEMP}/debug.keystore"
@@ -161,7 +159,6 @@ jobs:
       - name: Keep the debug APK
         id: keep_debug
         if: steps.wants.outputs.android == 'true'
-        # 上傳失敗只警告（見 build job 的 Keep the builds）；建不出 APK 時上一步就已經失敗
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -199,7 +196,6 @@ jobs:
       - name: Keep the release APK
         id: keep_release
         if: steps.keystore.outputs.release == 'true'
-        # 上傳失敗只警告（見 build job 的 Keep the builds）；tag 時 APK 仍會附在 GitHub Release
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:

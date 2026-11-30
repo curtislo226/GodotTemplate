@@ -1,6 +1,4 @@
-## 遊戲裡讀「這是哪一版」：建置時 build_kit 寫入 build_info.gen.tres（不進 git），在編輯器裡直接跑時沒有這個檔，就是 dev。
-##   version_label.text = BuildInfo.label()     # "v0.4.2"、"0.4.2-dev.7+a1b2c3d"、"dev"
-## 這個檔案跟著遊戲出貨；build_kit 的其他部分（tools/、templates/、tests/）不出貨。
+## 遊戲裡讀「這是哪一版」（跟著遊戲出貨）：建置時寫入 build_info.gen.tres，在編輯器直接跑時是 dev。
 class_name BuildInfo
 extends RefCounted
 

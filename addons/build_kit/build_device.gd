@@ -1,14 +1,8 @@
-## 本機裝置測試（Android）：用 adb 把 APK 裝到已開的模擬器或手機、照專案在 build.cfg 宣告的步驟操作 App、讀 logcat 判定。
-## build_kit 只負責「執行步驟」與「判定」；要做哪些操作（重開 App、切到背景、點擊）由專案的 [device_test] steps 決定。
-## 判定：logcat（tag godot）裡最後出現的測試數量行，用 BuildTestVerdict 的規則（N / M 通過、M > 0、N = M、沒有 SCRIPT ERROR）。
-## 啟動參數（build.cfg 的 launch_args）：Godot 4.8 的 Android 模板不收 intent 的 command_line_params（實測 "with parameters []"），
-## 所以每次 launch 前用 run-as 寫到 App 的 user://build_kit_launch_args.txt（一行一個），測試結束時刪掉；App 用 received_launch_args() 讀。
-## run-as 只能用在 debug 建置（debuggable）。
-## 所有 adb 呼叫都經過 runner（Runner）：測試換成假的，不連真的裝置。
+## 本機 Android 裝置測試：adb 安裝 APK、照 build.cfg 的 [device_test] steps 操作 App、讀 logcat 用 BuildTestVerdict 判定。
 class_name BuildDevice
 extends RefCounted
 
-## 步驟名稱 → 說明（README 與錯誤訊息用）。座標是螢幕的比例（0–1，以 App 目前的方向算），不綁定解析度。
+## 步驟名稱 → 說明（錯誤訊息用）；座標是螢幕的比例 0–1
 const STEPS: Dictionary[String, String] = {
 	"launch": "啟動 App（已在背景時是回到 App；有 launch_args 時先寫到 user://build_kit_launch_args.txt）",
 	"wait": "wait:<秒>：等幾秒",
@@ -23,9 +17,9 @@ const DEFAULT_STEPS: PackedStringArray = ["launch", "wait:5"]
 const MAX_WAIT: float = 600.0
 ## 讀 logcat 的間隔（秒）
 const POLL_SECONDS: float = 2.0
-## 裝置在暫時的狀態時（adb server 剛被別的工具重啟、模擬器在重連）最多等幾秒再放棄
+## 裝置在 TRANSIENT_STATES 時最多等幾秒
 const OFFLINE_WAIT: float = 30.0
-## adb server 重啟後會短暫出現的狀態：等它變成 device
+## adb server 重啟後短暫出現的狀態
 const TRANSIENT_STATES: PackedStringArray = ["offline", "authorizing", "connecting"]
 const LOG_TAG: String = "godot"
 ## launch_args 寫到 App 的這個檔案（user:// = Android 的 files/）
@@ -34,14 +28,13 @@ const LAUNCH_ARGS_FILE: String = "build_kit_launch_args.txt"
 const CALL_TIMEOUT: float = 120.0
 
 
-## adb 的執行、等待、時間。預設是真的；測試繼承它，回傳寫好的輸出、記錄被呼叫的指令、假的時鐘。
+## adb 的執行、等待、時間；測試換成假的。
 class Runner:
-	## 單次呼叫最多幾秒（adb install 大的 APK 也夠）；超過就砍掉程序、回報失敗
+	## 單次呼叫最多幾秒
 	var timeout: float = CALL_TIMEOUT
 
-	## [結束代碼, 輸出（stdout＋stderr，UTF-8）]。用 execute_with_pipe 讀原始位元組：OS.execute 在 Windows 會把中文變亂碼。
-	## 邊等程序結束邊輪流讀 stdout 與 stderr（非阻塞）：只讀一邊時，程序往另一邊寫滿管線緩衝區就會卡在寫入、永遠不結束。
-	## 超過 timeout 秒：OS.kill、結束代碼 -1、輸出結尾加上逾時說明。
+	## [結束代碼, stdout＋stderr（UTF-8）]；超過 timeout 秒就砍掉程序，結束代碼 -1。
+	# 不用 OS.execute、兩條管線輪流讀，見 ADR-0005
 	func run(program: String, args: PackedStringArray) -> Array:
 		var info: Dictionary = OS.execute_with_pipe(program, args, false)
 		if info.is_empty():
@@ -52,7 +45,7 @@ class Runner:
 		var bytes := PackedByteArray()
 		var deadline: int = Time.get_ticks_msec() + int(timeout * 1000.0)
 		while OS.is_process_running(pid):
-			var before: int = bytes.size()
+			var size_before: int = bytes.size()
 			bytes.append_array(_drain(stdio))
 			bytes.append_array(_drain(stderr))
 			if Time.get_ticks_msec() > deadline:
@@ -61,7 +54,7 @@ class Runner:
 				bytes.append_array(_drain(stderr))
 				return [-1, bytes.get_string_from_utf8() + "\n%s %s 超過 %.0f 秒沒有結束（逾時），已砍掉程序；見 %s" % [
 					program.get_file(), " ".join(args), timeout, BuildToolchain.SOP]]
-			if bytes.size() == before:   # 沒有新輸出才等，輸出很多時不拖慢
+			if bytes.size() == size_before:
 				OS.delay_msec(10)
 		bytes.append_array(_drain(stdio))
 		bytes.append_array(_drain(stderr))
@@ -74,7 +67,7 @@ class Runner:
 	func now() -> float:
 		return Time.get_ticks_msec() / 1000.0
 
-	## 管線裡目前有的資料（非阻塞：沒有就回傳空的）
+	## 管線裡目前有的資料（非阻塞）
 	func _drain(pipe: FileAccess) -> PackedByteArray:
 		var bytes := PackedByteArray()
 		while pipe != null:
@@ -87,9 +80,9 @@ class Runner:
 
 var adb: String = ""
 var package: String = ""
-## 選好的裝置（pick() 之後）
+## pick() 選好的裝置
 var serial: String = ""
-## launch 步驟的啟動參數（Godot 的 command_line_params：OS.get_cmdline_args() 讀得到）
+## launch 步驟寫給 App 的啟動參數（App 用 received_launch_args() 讀）
 var launch_args: PackedStringArray = PackedStringArray()
 var runner: Runner
 ## 最後一次讀到的 logcat（tag godot，只有訊息本身）
@@ -108,15 +101,14 @@ func _init(adb_path: String, app_package: String, adb_runner: Runner = null) -> 
 	runner = adb_runner if adb_runner != null else Runner.new()
 
 
-## App 這邊：build_kit 裝置測試傳來的啟動參數（user://build_kit_launch_args.txt，一行一個；沒有這個檔案 = 空）。
-## 例：MobileTest 的清單用它判斷要不要開自動模式。
+## App 這邊：裝置測試寫入的啟動參數（沒有檔案 = 空）。
 static func received_launch_args(path: String = "user://" + LAUNCH_ARGS_FILE) -> PackedStringArray:
 	if not FileAccess.file_exists(path):
 		return PackedStringArray()
 	return FileAccess.get_file_as_string(path).strip_edges().split("\n", false)
 
 
-## 步驟序列的問題（空 = 都認得、參數都對）。build.cfg 的 [device_test] steps 在 BuildConfig.problems() 檢查。
+## 步驟序列的問題（空 = 都認得、參數都對）。
 static func step_problems(steps: PackedStringArray) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	if steps.is_empty():
@@ -163,7 +155,7 @@ static func _step_problem(step: String) -> String:
 	return ""
 
 
-## 啟動參數的問題：會經過 adb shell 與 sh -c 寫進檔案，只收英數與 _ . = : / -。
+## 啟動參數的問題：只收英數與 _ . = : / -（會經過 adb shell 與 sh -c）。
 static func launch_arg_problems(args: PackedStringArray) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	for arg: String in args:
@@ -172,8 +164,7 @@ static func launch_arg_problems(args: PackedStringArray) -> PackedStringArray:
 	return found
 
 
-## 選裝置：wanted 空 = 唯一一台開著的。錯誤時回傳說明（空 = 成功，serial 設好）。
-## 裝置在 TRANSIENT_STATES（offline、authorizing…）時每 POLL_SECONDS 秒再看一次，最多 OFFLINE_WAIT 秒（adb server 被重啟後通常幾秒就回來）。
+## 選裝置（wanted 空 = 唯一一台開著的）；回傳錯誤說明，空 = 成功、serial 設好。暫時狀態時最多等 OFFLINE_WAIT 秒。
 func pick(wanted: String = "") -> String:
 	var deadline: float = runner.now() + OFFLINE_WAIT
 	_transient = false
@@ -236,7 +227,7 @@ func run_steps(steps: PackedStringArray, on_step: Callable = Callable()) -> Stri
 	return ""
 
 
-## 刪掉寫給 App 的啟動參數檔（測試結束時；不刪的話使用者之後自己開 App 也會讀到）。
+## 刪掉寫給 App 的啟動參數檔。
 func cleanup() -> void:
 	if not launch_args.is_empty() and not serial.is_empty():
 		_adb(["shell", "run-as %s rm -f files/%s" % [package, LAUNCH_ARGS_FILE]])
@@ -262,14 +253,15 @@ func _run_step(step: String) -> String:
 	var name: String = step.get_slice(":", 0)
 	var numbers: PackedFloat64Array = PackedFloat64Array()
 	for part: String in step.substr(name.length() + 1).split(",", false):
-		numbers.append(part.to_float())                # wait_log 的文字變成 0，只用最後一個（秒數）
+		numbers.append(part.to_float())
 	match name:
 		"wait":
 			runner.sleep(numbers[0])
 			return ""
 		"wait_log":
-			var seconds: float = numbers[numbers.size() - 1]
-			var text: String = step.substr(name.length() + 1).rsplit(",", true, 1)[0]
+			var text_and_seconds: PackedStringArray = step.substr(name.length() + 1).rsplit(",", true, 1)
+			var text: String = text_and_seconds[0]
+			var seconds: float = text_and_seconds[1].to_float()
 			var deadline: float = runner.now() + seconds
 			while _new_log().count(text) == 0:
 				if runner.now() >= deadline:
@@ -280,11 +272,7 @@ func _run_step(step: String) -> String:
 			if _uses_wait_log:
 				_log_at_launch = _read_log()
 			if not launch_args.is_empty():
-				# 只用單引號、一個參數一行 echo：雙引號經過 Windows 的命令列與 adb shell 會被拆掉
-				var lines: PackedStringArray = PackedStringArray(["mkdir -p files", "rm -f files/" + LAUNCH_ARGS_FILE])
-				for arg: String in launch_args:
-					lines.append("echo %s >> files/%s" % [arg, LAUNCH_ARGS_FILE])
-				var write: String = _expect(_adb(["shell", "run-as %s sh -c '%s'" % [package, " && ".join(lines)]]))
+				var write: String = _write_launch_args()
 				if not write.is_empty():
 					return "寫不進啟動參數檔（run-as 只能用在 debug 建置）：" + write
 			return _expect(_adb(["shell", "am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", package]), "", "Error")
@@ -309,11 +297,20 @@ func _run_step(step: String) -> String:
 	return "不認得的步驟"
 
 
+## 啟動參數寫成 App 的檔案，不走 intent，見 ADR-0004
+func _write_launch_args() -> String:
+	# 雙引號經過 Windows 命令列與 adb shell 會被拆掉：只用單引號、一個參數一行 echo
+	var lines: PackedStringArray = PackedStringArray(["mkdir -p files", "rm -f files/" + LAUNCH_ARGS_FILE])
+	for arg: String in launch_args:
+		lines.append("echo %s >> files/%s" % [arg, LAUNCH_ARGS_FILE])
+	return _expect(_adb(["shell", "run-as %s sh -c '%s'" % [package, " && ".join(lines)]]))
+
+
 func _read_log() -> String:
 	return String(_adb(["logcat", "-d", "-v", "raw", "-s", LOG_TAG])[1]).replace("\r", "")
 
 
-## 上一次 launch 之後新印的 log（logcat 是同一份緩衝，前面一樣的部分去掉）
+## 上一次 launch 之後新印的 log
 func _new_log() -> String:
 	var text: String = _read_log()
 	return text.substr(_log_at_launch.length()) if text.begins_with(_log_at_launch) else text
@@ -334,8 +331,7 @@ func _expect(result: Array, must: String = "", must_not: String = "") -> String:
 	return ""
 
 
-## 執行 adb。選好裝置之後，如果 adb 說裝置不見了（adb server 被別的工具重啟、裝置暫時 offline），
-## 等它回來（最多 OFFLINE_WAIT 秒）再重跑一次這個指令。
+## 執行 adb；選好裝置後若 adb 說裝置不見了，等它回來（最多 OFFLINE_WAIT 秒）再重跑一次。
 func _adb(args: PackedStringArray) -> Array:
 	var full: PackedStringArray = PackedStringArray(["-s", serial]) if not serial.is_empty() else PackedStringArray()
 	full.append_array(args)

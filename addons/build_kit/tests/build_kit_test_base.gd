@@ -1,6 +1,4 @@
-## build_kit 測試共用的基底：假物件（FakeAdb、假的 Android／iOS 工具鏈、export_presets.cfg）、_check、暫存檔工具。
-## 各模組的測試檔 extends 這支、覆寫 _run()；這支本身不是測試（直接跑會是 0 / 0 → 失敗）。
-## 不真的匯出（那要匯出模板、幾十秒）；真的建置用 ./build.ps1 驗證。只在 user://build_kit_tests/ 讀寫，跑完刪掉。
+## build_kit 測試共用的基底（假物件、_check、暫存檔工具）；各測試檔 extends 它、覆寫 _run()，只在 user://build_kit_tests/ 讀寫。
 extends SceneTree
 
 const DIR: String = "user://build_kit_tests/"
@@ -56,8 +54,7 @@ application/version="1"
 """
 const PROJECT_GODOT: String = "config_version=5\n\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
 
-## 假的 adb（BuildDevice 的 runner）：照指令前綴回傳寫好的輸出、記錄每次呼叫（不含 -s <serial>）、假的時鐘（sleep 只把時間往前推）。
-## 同一個前綴給好幾個輸出時依序使用，用完後重複最後一個。輸出可以是字串（結束代碼 0）或 [結束代碼, 字串]；沒寫到的指令回傳 [0, ""]。
+## 假的 adb：照指令前綴依序回傳寫好的輸出（字串或 [結束代碼, 字串]，用完重複最後一個）、記錄呼叫、假的時鐘。
 class FakeAdb extends BuildDevice.Runner:
 	var replies: Array = []
 	var calls: PackedStringArray = PackedStringArray()

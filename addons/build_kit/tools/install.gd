@@ -1,7 +1,6 @@
 ## 把 build_kit 裝進專案：複製樣板（已經存在的不覆蓋，加 --force 才覆蓋）、補 .gitignore。
 ##   godot --headless --path . -s res://addons/build_kit/tools/install.gd [-- --force]
-## 剛複製進來、還沒匯入過也能跑（用 preload，不靠 class_name 的快取）。
-## 裝完：在編輯器新增 Web 與 Windows 的 export preset（export_presets.cfg 要進 git），填 build.cfg，再跑 ./build.ps1 -Check。
+## 用 preload、不靠 class_name：還沒匯入過的專案也能跑。
 extends SceneTree
 
 const Installer: GDScript = preload("res://addons/build_kit/build_installer.gd")

@@ -1,13 +1,12 @@
-## 專案根目錄的 build.cfg：每個專案「不一樣的地方」都在這裡，本機（build.ps1）、CI、build.gd 只讀它。
-## 範例見 addons/build_kit/templates/build.cfg。
+## 專案根目錄 build.cfg 的內容與檢查：每個專案不一樣的地方都在這裡（範例：templates/build.cfg）。
 class_name BuildConfig
 extends RefCounted
 
 const PATH: String = "res://build.cfg"
-## 平台 → Godot 的匯出平台名稱（export_presets.cfg 的 platform）。平台清單只有這一份。
+## 平台 → Godot 的匯出平台名稱（export_presets.cfg 的 platform）
 const PLATFORMS: Dictionary[String, String] = {"web": "Web", "windows": "Windows Desktop", "android": "Android", "ios": "iOS"}
 const TARGETS: PackedStringArray = ["web", "windows", "android", "ios"]
-## 手機目標：要先過這台機器的工具鏈檢查（BuildToolchain），專案要開 ETC2/ASTC
+## 要先過這台機器的工具鏈檢查（BuildToolchain）、專案要開 ETC2/ASTC 的目標
 const MOBILE_TARGETS: PackedStringArray = ["android", "ios"]
 
 ## 輸出檔名的前綴（ElementPath → ElementPath-0.4.2-windows.zip）
@@ -32,7 +31,7 @@ var exclude: PackedStringArray = PackedStringArray(["dev/*", "tests/*", "tools/*
 var prune_dirs: PackedStringArray = PackedStringArray()
 ## 出貨內容的起點（除了主場景、autoload、翻譯、圖示之外）；用來判斷 prune_dirs 裡哪些檔案有被用到
 var shipped_dirs: PackedStringArray = PackedStringArray()
-## Android 匯出要的 SDK 套件（sdkmanager 的名稱）：本機建置前檢查有沒有裝、CI 照它安裝。版本由 Godot 決定（4.8-dev6：build-tools 36.1.0、android-36）
+## Android 匯出要的 SDK 套件（sdkmanager 的名稱）：本機建置前檢查、CI 照它安裝
 var android_sdk_packages: PackedStringArray = PackedStringArray(["platform-tools", "build-tools;36.1.0", "platforms;android-36"])
 ## 本機裝置測試（--device-test）：裝好 APK 後在裝置上依序執行的步驟（BuildDevice.STEPS）
 var device_steps: PackedStringArray = BuildDevice.DEFAULT_STEPS.duplicate()
@@ -45,7 +44,7 @@ var itch_target: String = ""
 ## 平台 → itch channel；某個平台的 channel 留空 = 那個平台不上傳
 var itch_channels: Dictionary = {"web": "html5", "windows": "windows", "android": "", "ios": ""}
 
-## build_kit 自己不出貨的部分；一律排除（不從 build.cfg 讀）
+## build_kit 自己不出貨的部分，一律排除
 var kit_excludes: PackedStringArray = PackedStringArray(["addons/build_kit/tools/*", "addons/build_kit/templates/*", "addons/build_kit/tests/*"])
 
 var path: String = ""
@@ -98,8 +97,7 @@ static func running_godot_version() -> String:
 	return BuildInstaller.running_godot_version()
 
 
-## 專案資料夾（build.cfg 所在的資料夾，絕對路徑）。export_presets.cfg、git、測試、build/ 都以它為準。
-## 排除清單與 BuildInfo 一律針對「正在執行的專案」，實際使用時兩者相同。
+## 專案資料夾（build.cfg 所在的資料夾，絕對路徑）：export_presets.cfg、git、測試、build/ 都以它為準。
 func project_dir() -> String:
 	return ProjectSettings.globalize_path(path).get_base_dir()
 
@@ -132,8 +130,7 @@ func problems() -> PackedStringArray:
 	return found
 
 
-## 要建的平台（命令列的 --no-mobile、--if-configured 用）：requested 空 = build.cfg 的 targets；
-## no_mobile 拿掉手機目標（CI 的桌面建置）；if_configured 拿掉 build.cfg 沒列的（CI 每次 push 的 Web 檢查，沒有 Web 的專案就不建）。
+## 要建的平台：requested 空 = targets；no_mobile 拿掉手機目標，if_configured 拿掉 targets 沒列的。
 func select(requested: PackedStringArray, no_mobile: bool, if_configured: bool) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	for target: String in (requested if not requested.is_empty() else targets):

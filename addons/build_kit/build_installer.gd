@@ -33,7 +33,7 @@ static func install(root: String, project_name: String, godot_version: String, f
 		file.store_string(text)
 		file.close()
 		if template.ends_with(".sh") and OS.get_name() != "Windows":
-			OS.execute("chmod", PackedStringArray(["+x", target]))   # Windows 上寫的：在 Mac 用 bash ./build.sh 執行
+			OS.execute("chmod", PackedStringArray(["+x", target]))
 		done.append("寫入：%s" % COPIES[template])
 	var added: PackedStringArray = _extend_gitignore(root.path_join(".gitignore"))
 	if not added.is_empty():
@@ -41,8 +41,7 @@ static func install(root: String, project_name: String, godot_version: String, f
 	return done
 
 
-## 正在跑的 Godot 在 godot-builds 的版本名稱：4.8-dev6、4.8-stable、4.8.1-rc2。
-## 放在這裡（而不是 BuildConfig）：這個檔案不引用任何 class_name，剛複製進來、還沒匯入的專案也能用。
+## 正在跑的 Godot 的版本名稱（4.8-dev6、4.8.1-rc2）；這支不引用 class_name，還沒匯入的專案也能用。
 static func running_godot_version() -> String:
 	var info: Dictionary = Engine.get_version_info()
 	var number: String = "%d.%d" % [info["major"], info["minor"]]

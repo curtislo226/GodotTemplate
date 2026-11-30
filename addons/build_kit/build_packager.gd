@@ -34,8 +34,7 @@ static func files_in(dir: String) -> PackedStringArray:
 	return found
 
 
-## builds_dir 底下 build_kit 的建置資料夾只留最新的 keep 個（依修改時間），回傳刪掉的資料夾名稱。
-## 只算 build_kit 建出來的資料夾（裡面有 build_info.json）；其他資料夾（舊流程的輸出、自己放的東西）不碰。
+## builds_dir 底下有 build_info.json 的資料夾只留最新的 keep 個，回傳刪掉的名稱；其他資料夾不碰。
 static func prune(builds_dir: String, keep: int) -> PackedStringArray:
 	var dirs: Array[Dictionary] = []
 	for sub: String in _list(builds_dir, true):
@@ -59,7 +58,7 @@ static func remove_tree(dir: String) -> void:
 	DirAccess.remove_absolute(dir)
 
 
-## 資料夾裡的檔案或子資料夾，包含點開頭的（Linux 上 DirAccess.get_files_at() 會略過它們）。
+## 資料夾裡的檔案或子資料夾，包含點開頭的（DirAccess.get_files_at() 在 Linux 不含）。
 static func _list(dir: String, directories: bool) -> PackedStringArray:
 	var access: DirAccess = DirAccess.open(dir)
 	if access == null:

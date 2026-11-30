@@ -1,0 +1,53 @@
+# build_kit
+
+建置、版本號與 CI。這份是名詞表：只定義名詞，不寫實作。手機目標、iOS 建置機的定義見 GodotToolBox 根目錄 `CONTEXT.md`。
+
+## 建置
+
+**目標（Target）**：
+`build.cfg` 的 `targets` 裡的一個平台名稱：`web`、`windows`、`android`、`ios`。每個目標對應 `export_presets.cfg` 裡的一個 preset。
+_Avoid_: 平台設定、export target
+
+**專案（Project）**：
+`build.cfg` 所在的資料夾；`export_presets.cfg`、git、測試、`build/` 都以它為準。
+_Avoid_: 工作目錄、repo
+
+**工具鏈（Toolchain）**：
+一台機器建某個手機目標需要的東西（匯出模板、SDK、JDK、keystore、Xcode）。工具鏈檢查只說「這台機器能不能建」，不檢查專案設定。
+_Avoid_: 環境、SDK
+
+**產物（Artifact）**：
+一次建置交出去的檔案：桌面與 Web 是 `<name>-<版本>-<目標>.zip`，Android 是 APK 本身，iOS 是 Xcode 專案的 zip。
+_Avoid_: 成品、輸出檔
+
+**出貨內容（Shipped Content）**：
+從主場景、autoload、翻譯、圖示與 `shipped_dirs` 出發，沿資源相依與程式碼裡的 `"res://…"` 字串找得到的檔案。`prune_dirs` 裡不屬於出貨內容的檔案在匯出時排除。
+_Avoid_: 用到的素材、引用
+
+**正式版（Release）**：
+就在 `v*` tag 上、工作區乾淨時建出來的版本（`0.4.2`）。其他都是開發版（`0.4.2-dev.7+a1b2c3d`，有沒提交的修改再加 `.dirty`）。
+_Avoid_: 穩定版、prod
+
+## 測試判定
+
+**判定（Verdict）**：
+一次測試行程有沒有真的通過：結束代碼 0、找得到測試數量且全過、沒有腳本錯誤。只看結束代碼不算判定。
+_Avoid_: 測試結果、exit code
+
+**測試數量行（Count Line）**：
+測試輸出裡說明「幾項通過、共幾項」的那一行，例如 `12 / 12 通過`；判定看最後出現的那一行。
+_Avoid_: 結尾行、summary
+
+## 裝置測試
+
+**裝置測試（Device Test）**：
+建好 APK 後裝到開著的模擬器或手機，照步驟操作 App，再讀 logcat 判定。只支援 Android。
+_Avoid_: 實機測試、e2e
+
+**步驟（Step）**：
+`[device_test] steps` 裡的一項操作（`launch`、`wait:<秒>`、`tap:<x>,<y>`…）。要做哪些步驟由專案決定，build_kit 只執行。
+_Avoid_: 指令、action
+
+**啟動參數（Launch Args）**：
+裝置測試每次 `launch` 前寫給 App 的參數；App 用 `BuildDevice.received_launch_args()` 讀，不是 `OS.get_cmdline_args()`。
+_Avoid_: 命令列參數、intent 參數

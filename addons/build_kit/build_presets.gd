@@ -1,6 +1,4 @@
-## 檢查與暫時修改 export_presets.cfg（專案根目錄、進 git 的那份）。
-## apply() 先把原檔備份到 build/.export_presets.backup 再寫入；restore() 寫回並刪掉備份。
-## 建置中途被強制結束、留下備份時，下一次建置一開始用 recover() 自動還原——不會把改過的檔案當成原本的。
+## 檢查與暫時修改 export_presets.cfg：apply() 先備份再寫入、restore() 寫回；被中斷留下的備份由 recover() 還原。
 class_name BuildPresets
 extends RefCounted
 
@@ -41,8 +39,7 @@ func platform_of(preset: String) -> String:
 	return String(_file.get_value(section, "platform", "")) if not section.is_empty() else ""
 
 
-## 問題（空 = 這些 preset 都可以建）：檔案不存在、找不到 preset、平台不對、Web 開了執行緒或 GDExtension、
-## Android 開了 Gradle build 或 App 識別碼還是預設值、iOS 沒有只匯出 Xcode 專案或沒填 Team ID、手機目標的專案沒開 ETC2/ASTC。
+## 問題（空 = 這些 preset 都可以建）：preset 存在、平台對、各平台必要的選項、手機目標開了 ETC2/ASTC。
 func problems(wanted: Dictionary) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	if _load_error != OK:
@@ -82,7 +79,7 @@ func problems(wanted: Dictionary) -> PackedStringArray:
 	return found
 
 
-## 備份原檔，再寫入每個 preset 的排除清單、Windows preset 的檔案版本與產品版本、Android 的 version/name 與 versionCode、iOS 的 short_version 與 version。
+## 備份原檔，再寫入每個 preset 的排除清單與版本欄位。
 func apply(wanted: Dictionary, exclude_filter: PackedStringArray, version: BuildVersion) -> Error:
 	var backup_path: String = _project.path_join(BACKUP)
 	DirAccess.make_dir_recursive_absolute(backup_path.get_base_dir())

@@ -1,10 +1,4 @@
-## Android 工具鏈的檢查：匯出前先確定這台機器建得出 APK，缺什麼就明確說出來（附 SOP 段落），不會「成功但沒有產物」。
-## 讀的東西和 Godot 匯出時一樣：
-##   editor settings 的 export/android/android_sdk_path、java_sdk_path、debug_keystore（沒有這一項時用 ANDROID_HOME、JAVA_HOME）
-##   匯出模板 android_debug.apk／android_release.apk（走預建模板，不用 Gradle build）
-##   release 的 keystore：GODOT_ANDROID_KEYSTORE_RELEASE_PATH／_USER／_PASSWORD（Godot 本身就認這三個環境變數；密碼不進 repo）
-## 專案設定（ETC2/ASTC）是 BuildPresets 檢查（iOS 也要）。
-## SDK 裡要裝哪個版本的 build-tools／platform 由 Godot 自己檢查（每個 Godot 版本不同），失敗時看匯出的輸出。
+## Android 工具鏈檢查：照 Godot 匯出時讀的設定，確定這台機器建得出 APK，缺什麼就說什麼並指向 SOP。
 class_name BuildAndroid
 extends BuildToolchain
 
@@ -17,15 +11,15 @@ const TOOLCHAIN_ENV: PackedStringArray = ["JAVA_HOME", "ANDROID_HOME", "ANDROID_
 var editor_settings: String = ""
 ## 這個 Godot 版本的匯出模板資料夾（…/export_templates/4.8.dev6）
 var templates_dir: String = ""
-## Godot 的資料夾（預設的 debug keystore 在 <data_dir>/keystores/debug.keystore）
+## Godot 的資料夾（預設 debug keystore 在 keystores/debug.keystore）
 var data_dir: String = ""
 ## build.cfg 的 [android] sdk_packages：SDK 裡要有的套件（"build-tools;36.1.0" → <sdk>/build-tools/36.1.0）
 var sdk_packages: PackedStringArray = PackedStringArray()
-## 環境變數（只看 TOOLCHAIN_ENV 與 RELEASE_ENV；沒有的 = 沒設定）
+## 環境變數（只看 TOOLCHAIN_ENV 與 RELEASE_ENV）
 var env: Dictionary = {}
 
 
-## 這台機器：Windows %APPDATA%/Godot、macOS ~/Library/Application Support/Godot、Linux ~/.config/godot 與 ~/.local/share/godot。
+## 這台機器的 Godot 資料夾、editor settings、匯出模板與環境變數。
 static func for_this_machine() -> BuildAndroid:
 	var machine := BuildAndroid.new()
 	machine.data_dir = BuildToolchain.default_data_dir()
@@ -80,7 +74,7 @@ func problems(debug: bool) -> PackedStringArray:
 	return found
 
 
-## adb 的路徑（<SDK>/platform-tools/adb.exe 或 adb，SDK 照 problems() 的找法）；找不到是 ""。
+## <SDK>/platform-tools/adb 的路徑；找不到是 ""。
 func adb_path() -> String:
 	var sdk: String = _sdk_path(_read_settings())
 	if sdk.is_empty():
@@ -104,7 +98,7 @@ func failure_hint() -> String:
 	return "Android 的工具鏈問題（SDK 套件版本、JDK、keystore）見 %s「已知問題」" % SOP
 
 
-## Android SDK：editor settings 的 export/android/android_sdk_path，沒有這一項時用 ANDROID_HOME、ANDROID_SDK_ROOT（和 Godot 一樣）。
+## editor settings 的 android_sdk_path，沒有這一項時用 ANDROID_HOME、ANDROID_SDK_ROOT（和 Godot 一樣）。
 func _sdk_path(settings: Dictionary) -> String:
 	return _setting(settings, "export/android/android_sdk_path", String(env.get("ANDROID_HOME", env.get("ANDROID_SDK_ROOT", ""))))
 
@@ -114,7 +108,7 @@ func _setting(settings: Dictionary, key: String, fallback: String) -> String:
 	return String(settings[key]) if settings.has(key) else fallback
 
 
-## 沒問題時是 ""。JDK 的版本從 <jdk>/release 的 JAVA_VERSION 讀（1.8.0_402 → 8、25.0.4 → 25）。
+## 沒問題時是 ""。
 func _java_problem(jdk: String) -> String:
 	if jdk.is_empty():
 		return "沒有設定 JDK"
@@ -124,11 +118,15 @@ func _java_problem(jdk: String) -> String:
 	var release: String = FileAccess.get_file_as_string(jdk.path_join("release"))
 	var found: RegExMatch = RegEx.create_from_string(r'JAVA_VERSION="([^"]+)"').search(release)
 	if found != null:
-		var parts: PackedStringArray = found.get_string(1).split(".")
-		var major: int = parts[1].to_int() if parts[0] == "1" and parts.size() > 1 else parts[0].to_int()
-		if major < MIN_JAVA:
+		if _java_major(found.get_string(1)) < MIN_JAVA:
 			return "JDK 版本 %s 太舊（Godot 要 %d 以上）：%s" % [found.get_string(1), MIN_JAVA, jdk]
 	return ""
+
+
+## 1.8.0_402 → 8、25.0.4 → 25
+static func _java_major(java_version: String) -> int:
+	var parts: PackedStringArray = java_version.split(".")
+	return parts[1].to_int() if parts[0] == "1" and parts.size() > 1 else parts[0].to_int()
 
 
 ## editor_settings-*.tres 的 export/android/* 這幾行（key = "value"，值是跳脫過的字串）。
@@ -137,12 +135,12 @@ func _read_settings() -> Dictionary:
 	var text: String = FileAccess.get_file_as_string(editor_settings) if FileAccess.file_exists(editor_settings) else ""
 	var line: RegEx = RegEx.create_from_string(r'(?m)^(export/android/[\w/]+) = "(.*)"\s*$')
 	for found: RegExMatch in line.search_all(text):
-		settings[found.get_string(1)] = _unescape(found.get_string(2))
+		settings[found.get_string(1)] = _unescape_backslash_and_quote(found.get_string(2))
 	return settings
 
 
-## 只還原 \\ 與 \"（String.c_unescape() 會把路徑裡的 \a、\t、\n 當成控制字元：C:\\Godot\\app → 響鈴字元）。
-static func _unescape(text: String) -> String:
+## 不用 String.c_unescape()：它會把路徑裡的 \a、\t 變成控制字元。
+static func _unescape_backslash_and_quote(text: String) -> String:
 	var out: String = ""
 	var index: int = 0
 	while index < text.length():

@@ -1,8 +1,4 @@
-## 匯出時要排除的檔案（Godot 的 exclude_filter）：
-##   1. 設定的固定樣式（dev/*、tests/*、addons/gut/*…，加上 build_kit 自己的工具）
-##   2. prune_dirs 裡「沒有被出貨內容用到」的檔案
-## 「出貨內容」從主場景、autoload、翻譯、圖示與 shipped_dirs 出發，沿著資源相依與程式碼裡的 "res://…" 字串一路找。
-## 來源：ElementPath 的 tools/export_exclusions.gd。
+## 匯出排除清單（exclude_filter）：固定樣式＋prune_dirs 裡沒被出貨內容用到的檔案。
 class_name BuildExclusions
 extends RefCounted
 

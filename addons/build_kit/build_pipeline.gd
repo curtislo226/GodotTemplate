@@ -1,10 +1,4 @@
-## 建置：本機（build.ps1）與 CI 跑的是同一段程式。三件事，各回傳一個 Result：
-##   check()                          build.cfg、export_presets.cfg、Godot 版本對不對
-##   test()                           跑 build.cfg 的測試
-##   build(targets, debug, run_tests) 檢查 → 測試 → 版本 → 排除清單 → 建置資訊 → 匯出 → 打包 → 清理舊建置
-##   device_test(apk, serial)         本機裝置測試：adb 安裝 → build.cfg 的 [device_test] steps → 讀 logcat 判定（BuildDevice）
-## 專案 = build.cfg 所在的資料夾；排除清單與 BuildInfo 針對正在執行的專案（實際使用時是同一個）。
-## 上一次建置被強制結束留下的髒狀態（改過的 export_presets.cfg、build_info.gen.tres），每次開始時自動還原。
+## 建置流程（本機與 CI 共用，見 ADR-0002）：check、test、build、device_test 各回傳 Result；開始時先還原上次被中斷留下的狀態。
 class_name BuildPipeline
 extends RefCounted
 
@@ -12,7 +6,7 @@ const EXPECTED: Dictionary = {"web": ["index.html", "index.pck", "index.wasm"]}
 const EXPORT_LOG_TAIL: int = 30
 
 
-## 一次執行的結果。outputs 給 CI：version、version_file、release、dir、<平台>_dir、<平台>_zip（產物不是 zip 的手機目標是 <平台>_<副檔名>：android_apk）、itch_target、itch_<平台>。
+## 一次執行的結果；outputs 給 CI（version、dir、<平台>_dir、<平台>_zip 或 android_apk、itch_<平台>…）。
 class Result:
 	var ok: bool = true
 	var lines: PackedStringArray = PackedStringArray()
@@ -43,9 +37,7 @@ func _init(config: BuildConfig) -> void:
 	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
-## 設定的問題：build.cfg、export_presets.cfg（存在、有進 git、preset 正確）、正在跑的 Godot 是不是 build.cfg 釘的版本、
-## 有手機目標時這台機器的工具鏈（debug 決定檢查 debug 還是 release 的 keystore）。
-## 沒指定 targets 時用 build.cfg 的，這台機器建不了的手機目標（Windows 上的 ios）略過並提示；指定了就檢查（建不了 → 失敗）。
+## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈；沒指定 targets 時略過這台機器建不了的目標。
 func check(targets: PackedStringArray = PackedStringArray(), debug: bool = false) -> Result:
 	_begin()
 	_check_into(_resolve(targets), debug)
@@ -92,9 +84,7 @@ func build(targets: PackedStringArray = PackedStringArray(), debug: bool = false
 	return _result
 
 
-## 本機 Android 裝置測試：把 apk 裝到 serial（空 = 唯一一台開著的）、執行 build.cfg 的 [device_test] steps、
-## 讀 logcat（tag godot）直到最後的測試數量行全過或逾時。outputs：device_serial、device_passed、device_total。
-## 最後一行印「N / M 通過」（有讀到數量時），和測試的慣例相同。
+## 把 apk 裝到 serial（空 = 唯一一台）、跑 [device_test] steps、讀 logcat 判定；最後一行印「N / M 通過」。
 func device_test(apk: String, serial: String = "") -> Result:
 	_begin()
 	var problems: PackedStringArray = _config.problems()
@@ -150,7 +140,7 @@ func _begin() -> void:
 		_say("上次建置沒有正常結束：已刪除留下的 build_info.gen.tres")
 
 
-## 產物的檔名：<name>-<版本>-<平台>.zip（安裝檔類的手機目標換副檔名：android → .apk）。
+## 產物的檔名：<name>-<版本>-<平台>.<副檔名>
 static func artifact_file(project_name: String, version_file: String, target: String, extension: String = "zip") -> String:
 	return "%s-%s-%s.%s" % [project_name, version_file, target, extension]
 
@@ -183,13 +173,16 @@ func _check_into(targets: PackedStringArray, debug: bool) -> bool:
 	var running: String = BuildConfig.running_godot_version()
 	if not _config.godot_version.is_empty() and running != _config.godot_version:
 		problems.append("正在跑的 Godot 是 %s，build.cfg 釘的是 %s（匯出模板會對不上）" % [running, _config.godot_version])
-	if _is_git_repo() and FileAccess.file_exists(_project.path_join(BuildPresets.FILE_NAME)) \
-			and BuildVersion.git(_project, ["ls-files", BuildPresets.FILE_NAME]).is_empty():
-		# 只警告：剛安裝、還沒 commit 時本機要能先建；CI 那邊沒有這個檔案會直接失敗
-		_say("注意：export_presets.cfg 還沒進 git（commit 它；也檢查 .gitignore 有沒有排除它），否則 CI 會找不到")
+	_warn_if_presets_untracked()
 	for problem: String in problems:
 		_fail("設定問題：" + problem)
 	return problems.is_empty()
+
+
+func _warn_if_presets_untracked() -> void:
+	if _is_git_repo() and FileAccess.file_exists(_project.path_join(BuildPresets.FILE_NAME)) \
+			and BuildVersion.git(_project, ["ls-files", BuildPresets.FILE_NAME]).is_empty():
+		_say("注意：export_presets.cfg 還沒進 git（commit 它；也檢查 .gitignore 有沒有排除它），否則 CI 會找不到")
 
 
 func _test_into() -> bool:
@@ -207,7 +200,7 @@ func _test_into() -> bool:
 		OS.unset_environment(key)
 	var verdict: BuildTestVerdict = BuildTestVerdict.judge(code, "
 ".join(output))
-	if verdict.ok:                                   # 通過時不轉印（Windows 上子行程的中文會變亂碼，也太長）
+	if verdict.ok:
 		_say("測試通過（%s）" % verdict.summary())
 		return true
 	_print_tail(output, 200)
@@ -215,7 +208,7 @@ func _test_into() -> bool:
 	return false
 
 
-## 匯出每個平台。export_presets.cfg 與建置資訊檔在這裡還原／刪除；被強制結束時由下一次的 _begin() 處理。
+## 匯出每個平台；結束時還原 export_presets.cfg、刪掉建置資訊檔。
 func _export_all(targets: PackedStringArray, version: BuildVersion, out_dir: String, debug: bool) -> bool:
 	var excluded: PackedStringArray = BuildExclusions.new(_config).compute()
 	_say("排除 %d 項（固定樣式＋沒用到的素材）" % excluded.size())
@@ -286,7 +279,7 @@ func _package(targets: PackedStringArray, version: BuildVersion, out_dir: String
 		extra[file.get_file()] = source
 	for target: String in targets:
 		if toolchains.has(target) and (toolchains[target] as BuildToolchain).artifact_extension() != "zip":
-			continue                                   # 安裝檔本身就是產物，不再壓縮
+			continue
 		var zip: String = out_dir.path_join(artifact_file(_config.name, version.file_text(), target))
 		var error: Error = BuildPackager.zip_dir(_result.outputs["%s_dir" % target], zip, extra if target == "windows" else {})
 		if error != OK:

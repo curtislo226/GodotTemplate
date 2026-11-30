@@ -1,14 +1,7 @@
 @tool
 class_name BuildTestVerdict
 extends RefCounted
-## 判斷「跑一次測試的行程」有沒有通過。結束代碼 0 不代表通過（Godot 在腳本出錯時常常照樣回傳 0，
-## 見 https://github.com/hibi/godot-claude-kit ），要同時滿足：
-##   1. 沒有逾時、結束代碼 0
-##   2. 輸出裡找得到測試數量，而且總數 > 0、全部通過。認得的格式（從最後一行往回找）：
-##        「N / M 通過」（GodotToolBox 的測試）、「N passed, M failed」、「RUN-ALL-TESTS: PASS n/m」（測試總管）、
-##        GUT 的「Tests N」＋「Failing Tests K」（Risky／Pending 不算失敗，和 GUT 自己的判定一樣）
-##   3. 輸出裡沒有 SCRIPT ERROR、Parse Error、Failed to load script
-## 測試總管（tools/run_all_tests.gd）與 BuildPipeline.test() 共用這一份判定。
+## 判斷一次測試行程有沒有真的通過：結束代碼 0、找得到測試數量且全過、沒有腳本錯誤（見 ADR-0001）。
 
 const SCRIPT_ERROR_MARKERS: Array[String] = ["SCRIPT ERROR", "Parse Error", "Failed to load script"]
 
@@ -31,6 +24,7 @@ func summary() -> String:
 	return "%d / %d 項" % [passed, total] if total > 0 else ""
 
 
+## code：結束代碼；text：完整輸出；timed_out：行程逾時被砍掉。
 static func judge(code: int, text: String, timed_out: bool = false) -> BuildTestVerdict:
 	var v := BuildTestVerdict.new()
 	var clean: String = _ansi_re.sub(text, "", true)
@@ -44,7 +38,6 @@ static func judge(code: int, text: String, timed_out: bool = false) -> BuildTest
 			script_error = clean.substr(at, 120).split("\n")[0]
 			break
 	if timed_out:
-		# 常見原因：_initialize 裡出現執行時錯誤，函式中止、quit() 永遠沒被呼叫
 		v.reason = "逾時，已砍掉行程%s" % ("；" + script_error if not script_error.is_empty() else "")
 	elif code != 0:
 		v.reason = "結束代碼 %d %s" % [code, v.summary()]
@@ -58,7 +51,7 @@ static func judge(code: int, text: String, timed_out: bool = false) -> BuildTest
 	return v
 
 
-## 最後一個認得的數量：(通過數, 總數)，找不到是 (0, 0)。
+## 從最後一行往回找第一個認得的數量：(通過數, 總數)，找不到是 (0, 0)。
 static func _counts(text: String) -> Vector2i:
 	var lines: PackedStringArray = text.strip_edges().split("\n")
 	var gut_failing: int = 0

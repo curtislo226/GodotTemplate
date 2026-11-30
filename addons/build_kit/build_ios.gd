@@ -1,7 +1,4 @@
-## iOS 工具鏈：只在 iOS 建置機（使用者的 Mac）上能建。在其他系統上 available_here() 是 false，problems() 說明要到 Mac 上做。
-## Godot 匯出 Xcode 專案（preset 的 application/export_project_only=true），產物是 <name>-<版本>-ios.zip；
-## 之後在 Mac 上用 xcodebuild（xcodebuild_args）以免費的 Personal Team 自動簽章、裝到 iPhone。
-## Mac 上的入口是 build.sh（讀同一份 build.cfg）。交接文件：GodotToolBox 的 docs/mac_agent_handoff.md。
+## iOS 工具鏈：只在 iOS 建置機（Mac）上能建（見 ADR-0003）；匯出 Xcode 專案，之後用 xcodebuild 簽章、裝到 iPhone。
 class_name BuildIos
 extends BuildToolchain
 
@@ -25,8 +22,7 @@ static func for_this_machine() -> BuildIos:
 	return machine
 
 
-## xcodebuild 建到 iPhone 的參數（匯出 Xcode 專案之後，在 Mac 上跑）：自動簽章、允許 Xcode 自動建立 provisioning profile（Personal Team 需要）。
-## device_id：`xcrun xctrace list devices` 或 `xcrun devicectl list devices` 看到的 iPhone UDID。
+## 建到 iPhone 的 xcodebuild 參數（自動簽章、自動建 provisioning profile）；device_id 是 iPhone 的 UDID。
 static func xcodebuild_args(project: String, scheme: String, team_id: String, device_id: String, debug: bool) -> PackedStringArray:
 	return PackedStringArray(["-project", project, "-scheme", scheme, "-configuration", "Debug" if debug else "Release",
 		"-destination", "id=%s" % device_id, "-allowProvisioningUpdates", "CODE_SIGN_STYLE=Automatic",
