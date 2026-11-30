@@ -20,6 +20,10 @@ _Avoid_: 環境、SDK
 一次建置交出去的檔案：桌面與 Web 是 `<name>-<版本>-<目標>.zip`，Android 是 APK 本身，iOS 是 Xcode 專案的 zip。
 _Avoid_: 成品、輸出檔
 
+**類別快取（Class Cache）**：
+`.godot/global_script_class_cache.cfg`，上次匯入時登記的 `class_name` 清單。用 `-s` 跑的腳本（`build.gd`、測試）只認得這裡有的類別，所以建置前要先匯入。
+_Avoid_: class cache、全域類別表
+
 **出貨內容（Shipped Content）**：
 從主場景、autoload、翻譯、圖示與 `shipped_dirs` 出發，沿資源相依與程式碼裡的 `"res://…"` 字串找得到的檔案。`prune_dirs` 裡不屬於出貨內容的檔案在匯出時排除。
 _Avoid_: 用到的素材、引用

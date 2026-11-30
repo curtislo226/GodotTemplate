@@ -46,10 +46,14 @@ if [ "$dry_run" = 1 ]; then
   exit 0
 fi
 
-cache="$here/.godot/global_script_class_cache.cfg"
-if [ ! -f "$cache" ] || ! grep -q BuildPipeline "$cache"; then
-  echo "Importing the project (first run, or build_kit was just added)..."
-  "$godot" --headless --path "$here" --import > /dev/null 2>&1 || true
+build_kit_imported() {
+  grep -q BuildPipeline "$here/.godot/global_script_class_cache.cfg" 2>/dev/null
+}
+
+# Every build imports first: -s scripts only see class_name and assets the last import registered (ADR-0006).
+echo "Importing the project..."
+"$godot" --headless --path "$here" --import > /dev/null 2>&1 || true
+if ! build_kit_imported; then
   "$godot" --headless --path "$here" --import > /dev/null 2>&1 || true
 fi
 "${cmd[@]}"

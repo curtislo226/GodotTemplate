@@ -15,5 +15,5 @@ func _initialize() -> void:
 		print("  " + line)
 	if not FileAccess.file_exists(root.path_join("export_presets.cfg")):
 		print("\n還沒有 export_presets.cfg：在編輯器「專案 → 匯出」新增 Web 與 Windows Desktop 兩個 preset（名稱照 build.cfg 的 [presets]）。")
-	print("\n下一步：檢查 build.cfg，然後 ./build.ps1 -Check（第一次會先匯入專案）")
+	print("\n下一步：檢查 build.cfg，然後 ./build.ps1 -Check（每次都會先匯入專案）")
 	quit()

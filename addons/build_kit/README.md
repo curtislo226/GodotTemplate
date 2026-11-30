@@ -72,6 +72,8 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
   build_info.json                版本、commit、Godot 版本、日期、是否略過測試
 ```
 
+每次（含 `-Check`、`-TestsOnly`）都先 `--import` 一次再建置（已匯入的專案約 3–5 秒），pull 到新的 `class_name` 或素材不用手動匯入；理由見 [ADR-0006](docs/adr/0006-import-before-every-build.md)。
+
 本機 `build/` 只保留最近 `keep_builds` 次（預設 5）；只算 build_kit 建出來的資料夾（有 `build_info.json` 的），舊流程的輸出或自己放的東西不會被刪。
 
 ## Android（手機目標）
@@ -270,6 +272,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.5.3 → 0.5.4**（每次建置前都匯入）：整個 `addons/build_kit/` 換掉，`templates/build.ps1`、`templates/build.sh` 覆蓋到專案根目錄的 `build.ps1`、`build.sh`（**這兩支才是修正本身**，只換套件不會生效）。`build.cfg`、CI 的兩個 yml 不用動。
 - **0.5.1 → 0.5.2**（測試拆檔，行為不變）：先**刪掉整個舊的 `addons/build_kit/`** 再複製（只覆蓋的話舊的 `tests/build_kit_tests.gd` 會留著）；`build.ps1`、`build.sh`、`build.cfg` 不用動。專案自己的測試總管若登記了 `build_kit_tests.gd`，改成六支新檔名。
 - **0.5.0 → 0.5.1**（adb 不會卡死）：整個 `addons/build_kit/` 換掉即可；`build.ps1`、`build.sh`、`build.cfg` 不用動。
 - **0.4.1 → 0.5.0**（本機裝置測試）：複製整個 `addons/build_kit/`（多了 `build_device.gd`），`build.ps1` 從 `templates/build.ps1` 覆蓋（多了 `-DeviceTest`、`-Device`），`build.sh` 從 `templates/build.sh` 覆蓋（只改註解）。
@@ -288,6 +291,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ## 版本紀錄
 
+- 0.5.4：`build.ps1`、`build.sh` 每次建置前都先 `--import`（原本只在類別快取沒有 `BuildPipeline` 時才匯入，已建置過的專案 pull 到新的 `class_name` 後測試 Parse Error），匯入輸出不再印到畫面；新增 ADR-0006、CONTEXT「類別快取」。
 - 0.5.3：註解改成程式自己說明，理由搬進 `docs/adr/`，新增 `CONTEXT.md`；行為不變。
 - 0.5.2：測試依模組拆檔，行為不變（#37）。原本一支 `tests/build_kit_tests.gd` 拆成六支＋共用基底 `build_kit_test_base.gd`（見「測試與 Demo」），檢查數不變（148 項）。
 - 0.5.1：裝置測試的 adb 呼叫不會因為 stderr 塞滿而卡死：`BuildDevice.Runner.run` 改成邊等程序結束邊輪流讀 stdout 與 stderr（非阻塞，原本先讀 stdout 到結束再讀 stderr，adb 往 stderr 寫超過管線緩衝區就永遠不結束）；單次呼叫逾時 `Runner.timeout`（預設 `BuildDevice.CALL_TIMEOUT` = 120 秒），超時 `OS.kill`、結束代碼 -1、訊息指向 `sop/mobile_export`。測試用真的子程序（`tests/fixture/noisy.gd`、`runner_probe.gd`，測試自己有逾時保護）（GodotToolBox#30）。

@@ -58,11 +58,16 @@ if (-not $exe) {
 }
 Write-Host "Using $exe"
 
-$cache = Join-Path $PSScriptRoot ".godot/global_script_class_cache.cfg"
-if (-not (Test-Path -LiteralPath $cache) -or -not (Select-String -LiteralPath $cache -Pattern "BuildPipeline" -Quiet)) {
-    Write-Host "Importing the project (first run, or build_kit was just added)..." 
-    & $exe --headless --path $PSScriptRoot --import | Out-Null
-    & $exe --headless --path $PSScriptRoot --import | Out-Null
+function Test-BuildKitImported {
+    $cache = Join-Path $PSScriptRoot ".godot/global_script_class_cache.cfg"
+    return (Test-Path -LiteralPath $cache) -and (Select-String -LiteralPath $cache -Pattern "BuildPipeline" -Quiet)
+}
+
+# Every build imports first: -s scripts only see class_name and assets the last import registered (ADR-0006).
+Write-Host "Importing the project..."
+& $exe --headless --path $PSScriptRoot --import *> $null
+if (-not (Test-BuildKitImported)) {
+    & $exe --headless --path $PSScriptRoot --import *> $null
 }
 
 $buildArgs = @()
