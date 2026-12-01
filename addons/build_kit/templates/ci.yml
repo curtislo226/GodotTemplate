@@ -5,6 +5,7 @@
 #   Android（build.cfg 的 targets 有 android）：只在手動執行勾「Build Android」或打 v* tag 時建（省分鐘數）。
 #     debug APK 一定建（臨時 debug keystore），保留 3 天；有 ANDROID_KEYSTORE_* secrets 時另外建 release APK，tag 時附在 Release
 #   artifact 上傳失敗只印警告；建不出成品照樣失敗
+#   macOS（build.cfg 的 targets 有 macos）：和 Web、Windows 一起在 Linux runner 建（ad-hoc 簽章）；itch 推打包好的 zip（保留執行權限）
 #   iOS 不在 CI 建，由 Mac Agent 在 iOS 建置機上建
 name: Build
 
@@ -90,6 +91,8 @@ jobs:
           WEB_CHANNEL: ${{ steps.build.outputs.itch_web }}
           WINDOWS_DIR: ${{ steps.build.outputs.windows_dir }}
           WINDOWS_CHANNEL: ${{ steps.build.outputs.itch_windows }}
+          MACOS_ZIP: ${{ steps.build.outputs.macos_zip }}
+          MACOS_CHANNEL: ${{ steps.build.outputs.itch_macos }}
         run: |
           set -euo pipefail
           if [ -z "$BUTLER_API_KEY" ]; then
@@ -101,6 +104,7 @@ jobs:
           chmod +x butler/butler
           if [ -n "$WEB_DIR" ] && [ -n "$WEB_CHANNEL" ]; then ./butler/butler push "$WEB_DIR" "${TARGET}:${WEB_CHANNEL}" --userversion "$VERSION"; fi
           if [ -n "$WINDOWS_DIR" ] && [ -n "$WINDOWS_CHANNEL" ]; then ./butler/butler push "$WINDOWS_DIR" "${TARGET}:${WINDOWS_CHANNEL}" --userversion "$VERSION"; fi
+          if [ -n "$MACOS_ZIP" ] && [ -n "$MACOS_CHANNEL" ]; then ./butler/butler push "$MACOS_ZIP" "${TARGET}:${MACOS_CHANNEL}" --userversion "$VERSION"; fi
 
   android:
     needs: build

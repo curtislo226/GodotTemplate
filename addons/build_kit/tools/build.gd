@@ -1,7 +1,7 @@
 ## 建置的命令列入口（本機 build.ps1 與 CI 都呼叫它）：
 ##   godot --headless --path . -s res://addons/build_kit/tools/build.gd -- [選項]
 ## 選項：
-##   --target=web|windows|android|ios|all   只建某個平台（預設 build.cfg 的 targets，略過這台機器建不了的；ios 只能在 Mac 上）
+##   --target=web|windows|macos|android|ios|all   只建某個平台（預設 build.cfg 的 targets，略過這台機器建不了的；ios 只能在 Mac 上）
 ##   --skip-tests               不跑測試
 ##   --tests-only               只跑測試（CI 的測試步驟）
 ##   --check                    只檢查 build.cfg、export_presets.cfg、Godot 版本（有 android 時也檢查工具鏈；加 --debug 檢查 debug keystore）

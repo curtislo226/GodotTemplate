@@ -1,4 +1,4 @@
-## build_kit 測試用（BuildDevice.Runner）：先往 stderr 寫 <KB> 千位元組，再往 stdout 印一行 STDOUT-END、等 <秒> 秒後結束（結束代碼 3）。
+## build_kit 測試用（BuildProcess）：先往 stderr 寫 <KB> 千位元組，再往 stdout 印一行 STDOUT-END、等 <秒> 秒後結束（結束代碼 3）。
 ## 參數：-- <KB> <秒>。模擬 adb 往 stderr 寫很長的錯誤（超過管線緩衝區）或卡住不結束。
 extends SceneTree
 

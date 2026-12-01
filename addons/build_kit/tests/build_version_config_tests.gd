@@ -46,6 +46,10 @@ func _test_config() -> void:
 	var ios: BuildConfig = _config({"targets": "PackedStringArray(\"android\", \"ios\")"})
 	_check(ios.problems().is_empty() and ios.presets["ios"] == "iOS" and BuildConfig.MOBILE_TARGETS.has("ios"),
 		"ios 也是手機目標：build.cfg 認得、preset 預設「iOS」（build.cfg 跨機器共用，在哪台機器能建由工具鏈決定）")
+	var macos: BuildConfig = _config({"targets": "PackedStringArray(\"windows\", \"macos\")"})
+	_check(macos.problems().is_empty() and macos.presets["macos"] == "macOS" and macos.itch_channels["macos"] == "mac"
+		and macos.select(PackedStringArray(), true, false) == PackedStringArray(["windows", "macos"]),
+		"macos 是桌面平台：preset 預設「macOS」、itch channel 預設 mac、--no-mobile 不拿掉它（CI 的 Linux runner 就建得出來）")
 	_check(BuildConfig.TARGETS == PackedStringArray(BuildConfig.PLATFORMS.keys()), "平台清單只有一份（BuildConfig.PLATFORMS）")
 	_check(config.android_sdk_packages.has("build-tools;36.1.0") and config.android_sdk_packages.has("platforms;android-36"),
 		"[android] sdk_packages：Godot 匯出要的 SDK 套件（樣板是 4.8 的版本；本機檢查與 CI 安裝都讀它）")
@@ -62,6 +66,13 @@ func _test_config() -> void:
 		"固定排除：設定的樣式＋build_kit 自己的工具")
 	for version: String in ["4.8-stable", "4.8.1-rc2", "4.9-beta3"]:
 		_check(_config({"godot_version": "\"%s\"" % version}).problems().is_empty(), "接受 godot_version %s" % version)
+	var template: String = FileAccess.get_file_as_string(_dir.path_join("build.cfg"))
+	_write(_dir.path_join("build.cfg"), template.replace("[build]\n", "[build]\n\ntest_timeout=45\n"))
+	var timed: BuildConfig = BuildConfig.load_from(_dir.path_join("build.cfg"))
+	timed.test_timeout = 0.0
+	_check(config.test_timeout == BuildConfig.DEFAULT_TEST_TIMEOUT and BuildConfig.load_from(_dir.path_join("build.cfg")).test_timeout == 45.0
+		and "\n".join(timed.problems()).contains("test_timeout"),
+		"[build] test_timeout：沒寫是預設值、可以在 build.cfg 改、0 秒是設定問題")
 	_config()
 	var with_env: String = FileAccess.get_file_as_string(_dir.path_join("build.cfg")).replace("[test_env]\n", "[test_env]\n\nLANG_CODE=\"en\"\n")
 	_write(_dir.path_join("build.cfg"), with_env)

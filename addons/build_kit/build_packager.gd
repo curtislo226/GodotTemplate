@@ -22,6 +22,24 @@ static func zip_dir(dir: String, zip_path: String, extra: Dictionary = {}) -> Er
 	return packer.close()
 
 
+## 複製 source_zip 成 zip_path，再把額外檔案 {zip 裡的名稱: 絕對路徑} 補進去；原本的內容（含 unix 執行權限）不動。
+## macOS 的 .app 要用它：ZIPPacker 重新壓縮寫不出執行權限，Mac 上會打不開。
+static func append_to_copy(source_zip: String, zip_path: String, extra: Dictionary = {}) -> Error:
+	var error: Error = DirAccess.copy_absolute(source_zip, zip_path)
+	if error != OK or extra.is_empty():
+		return error
+	var packer := ZIPPacker.new()
+	error = packer.open(zip_path, ZIPPacker.APPEND_ADDINZIP)
+	if error != OK:
+		return error
+	for inside: String in extra:
+		error = _add(packer, inside, String(extra[inside]))
+		if error != OK:
+			packer.close()
+			return error
+	return packer.close()
+
+
 ## 資料夾裡所有檔案的相對路徑（排序）。
 static func files_in(dir: String) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()

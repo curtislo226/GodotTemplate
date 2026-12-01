@@ -4,6 +4,7 @@ extends RefCounted
 
 const FILE_NAME: String = "export_presets.cfg"
 const BACKUP: String = "build/.export_presets.backup"
+const _MACOS_CODESIGN_DISABLED: int = 0
 
 var path: String
 var _project: String
@@ -39,7 +40,7 @@ func platform_of(preset: String) -> String:
 	return String(_file.get_value(section, "platform", "")) if not section.is_empty() else ""
 
 
-## 問題（空 = 這些 preset 都可以建）：preset 存在、平台對、各平台必要的選項、手機目標開了 ETC2/ASTC。
+## 問題（空 = 這些 preset 都可以建）：preset 存在、平台對、各平台必要的選項（macOS：universal、有簽章、Bundle ID）、手機目標開了 ETC2/ASTC。
 func problems(wanted: Dictionary) -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	if _load_error != OK:
@@ -58,6 +59,15 @@ func problems(wanted: Dictionary) -> PackedStringArray:
 				found.append("Web preset「%s」開了執行緒（thread_support）：itch.io 需要另外設 SharedArrayBuffer，標準是關閉" % preset)
 			if bool(_option(preset, "variant/extensions_support")):
 				found.append("Web preset「%s」開了 GDExtension 支援：標準是 Web 版不含 GDExtension" % preset)
+		elif target == "macos":
+			if str(_option(preset, "binary_format/architecture")) != "universal":
+				found.append("macOS preset「%s」的 binary_format/architecture 要是 universal（Intel 與 Apple Silicon 都能玩）" % preset)
+			var codesign: Variant = _option(preset, "codesign/codesign")
+			if codesign == null or int(codesign) == _MACOS_CODESIGN_DISABLED:
+				found.append("macOS preset「%s」沒開簽章（codesign/codesign）：Apple Silicon 一定要有簽章才能執行，至少選 Built-in（ad-hoc）" % preset)
+			var mac_bundle: String = str(_option(preset, "application/bundle_identifier"))
+			if _is_placeholder_id(mac_bundle):
+				found.append("macOS preset「%s」的 Bundle ID（application/bundle_identifier）還是「%s」：照規則填 com.<github帳號>.<專案名小寫>（和 iOS、Android 相同）" % [preset, mac_bundle])
 		elif target == "android":
 			if bool(_option(preset, "gradle_build/use_gradle_build")):
 				found.append("Android preset「%s」開了 Gradle build：build_kit 只支援預建模板（gradle_build/use_gradle_build=false）" % preset)
@@ -99,7 +109,7 @@ func apply(wanted: Dictionary, exclude_filter: PackedStringArray, version: Build
 		elif platform_of(wanted[target]) == "Android":
 			_file.set_value(section + ".options", "version/name", version.text())
 			_file.set_value(section + ".options", "version/code", version.android_version_code())
-		elif platform_of(wanted[target]) == "iOS":
+		elif platform_of(wanted[target]) in ["iOS", "macOS"]:
 			_file.set_value(section + ".options", "application/short_version", "%d.%d.%d" % [version.major, version.minor, version.patch])
 			_file.set_value(section + ".options", "application/version", str(version.android_version_code()))
 	return _file.save(path)

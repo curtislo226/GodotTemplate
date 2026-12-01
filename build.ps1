@@ -1,6 +1,6 @@
 # build_kit: build this project locally (same code path as CI).
 #   ./build.ps1                  build every target in build.cfg (runs the tests first)
-#   ./build.ps1 -Target web      only the web build (also: windows, android; ios only on a Mac: build.sh)
+#   ./build.ps1 -Target web      only the web build (also: windows, macos, android; ios only on a Mac: build.sh)
 #   ./build.ps1 -SkipTests       skip the tests
 #   ./build.ps1 -Check           only check build.cfg and export_presets.cfg
 #   ./build.ps1 -TestsOnly       only run the tests
@@ -13,7 +13,7 @@
 # Keep this file ASCII only (Windows PowerShell 5.1 reads it in the system code page).
 param(
     [string]$Godot = "",
-    [ValidateSet("all", "web", "windows", "android", "ios")]
+    [ValidateSet("all", "web", "windows", "macos", "android", "ios")]
     [string]$Target = "all",
     [switch]$SkipTests,
     [switch]$TestsOnly,

@@ -56,6 +56,15 @@ func _test_presets() -> void:
 	_check(all.contains("export_project_only") and all.contains("Team ID") and all.contains("com.<github帳號>"),
 		"iOS 沒勾只匯出 Xcode 專案、沒填 Team ID、Bundle ID 是預設值會指出來")
 	_write(path, PRESETS)
+	_write(_dir.path_join("project.godot"), "config_version=5\n")
+	_check(BuildPresets.new(_dir).problems({"macos": "macOS"}).is_empty(), "標準的 macOS preset 沒有問題（桌面平台，不要求 ETC2/ASTC）")
+	_write(path, PRESETS.replace("binary_format/architecture=\"universal\"\ncodesign/codesign=1\napplication/bundle_identifier=\"com.curtislo226.demo\"",
+		"binary_format/architecture=\"arm64\"\ncodesign/codesign=0\napplication/bundle_identifier=\"com.example.$genname\""))
+	all = "\n".join(BuildPresets.new(_dir).problems({"macos": "macOS"}))
+	_check(all.contains("universal") and all.contains("簽章") and all.contains("com.<github帳號>"),
+		"macOS 不是 universal、沒開簽章、Bundle ID 是預設值會指出來：%s" % all)
+	_write(_dir.path_join("project.godot"), PROJECT_GODOT)
+	_write(path, PRESETS)
 	presets = BuildPresets.new(_dir)
 	presets.apply(wanted, PackedStringArray(["dev/*", "assets/a.png"]), BuildVersion.parse("v1.2.3-4-gabcdef0"))
 	var file := ConfigFile.new()
@@ -79,6 +88,12 @@ func _test_presets() -> void:
 	file.load(path)
 	_check(file.get_value("preset.3.options", "application/short_version") == "1.2.3" and file.get_value("preset.3.options", "application/version") == "10203004",
 		"iOS 寫入 short_version（三段數字）與 version（遞增的整數，和 Android 的 versionCode 一樣）")
+	presets.restore()
+	presets = BuildPresets.new(_dir)
+	presets.apply({"macos": "macOS"}, PackedStringArray(), BuildVersion.parse("v1.2.3-4-gabcdef0"))
+	file.load(path)
+	_check(file.get_value("preset.4.options", "application/short_version") == "1.2.3" and file.get_value("preset.4.options", "application/version") == "10203004",
+		"macOS 寫入 short_version 與 version（和 iOS 同一組）")
 	presets.restore()
 	presets = BuildPresets.new(_dir)
 	presets.apply(wanted, PackedStringArray(["x"]), BuildVersion.parse(""))   # 之後「當掉」：沒有 restore

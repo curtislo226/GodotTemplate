@@ -3,6 +3,14 @@
 extends "res://addons/build_kit/tests/build_kit_test_base.gd"
 
 
+## 一個 .app 執行檔（unix 權限 0755）的 zip，像 Godot 匯出 macOS 的產物；ZIPPacker 寫不出這種權限。
+const APP_ZIP: String = "UEsDBBQAAAAAAAAAIQDtWieqAwAAAAMAAAAcAAAAR2FtZS5hcHAvQ29udGVudHMvTWFjT1MvR2FtZWJpblBLAQIUAxQAAAAAAAAAIQDtWieqAwAAAAMAAAAcAAAAAAAAAAAAAADtgQAAAABHYW1lLmFwcC9Db250ZW50cy9NYWNPUy9HYW1lUEsFBgAAAAABAAEASgAAAD0AAAAAAA=="
+const APP_BINARY: String = "Game.app/Contents/MacOS/Game"
+const CENTRAL_HEADER: int = 0x02014b50
+## 一般檔案、rwxr-xr-x（八進位 100755）
+const EXECUTABLE_FILE_MODE: int = 0x81ED
+
+
 func _run() -> void:
 	_test_packager()
 	_test_installer()
@@ -25,6 +33,19 @@ func _test_packager() -> void:
 		"zip 裡有資料夾的檔案（含子資料夾、點開頭的檔案）與額外檔案：%s" % files)
 	reader.close()
 	_check(BuildPackager.zip_dir(source, zip, {"X": _dir.path_join("missing.txt")}) != OK, "額外檔案不存在時失敗")
+	var godot_zip: String = _dir.path_join("pack/Game.zip")
+	var bytes: PackedByteArray = Marshalls.base64_to_raw(APP_ZIP)
+	var godot_file: FileAccess = FileAccess.open(godot_zip, FileAccess.WRITE)
+	godot_file.store_buffer(bytes)
+	godot_file.close()
+	var mac_zip: String = _dir.path_join("pack/Game-macos.zip")
+	_check(BuildPackager.append_to_copy(godot_zip, mac_zip, {"LICENSE.txt": _dir.path_join("LICENSE.txt")}) == OK, "macOS：複製 Godot 的 zip 再補檔成功")
+	reader.open(mac_zip)
+	_check(reader.read_file(APP_BINARY).get_string_from_utf8() == "bin" and reader.read_file("LICENSE.txt").get_string_from_utf8() == "license",
+		"macOS zip 裡有原本的 .app 與補進去的檔案")
+	reader.close()
+	_check(_unix_mode(FileAccess.get_file_as_bytes(mac_zip), APP_BINARY) == EXECUTABLE_FILE_MODE, "補檔後 .app 執行檔的 unix 權限（755）還在")
+	_check(FileAccess.get_file_as_bytes(godot_zip) == bytes, "Godot 匯出的原始 zip 不動")
 	var builds: String = _dir.path_join("builds")
 	_write(builds.path_join("ElementPath_20261116_ver0.1_web").path_join("index.html"), "舊流程的輸出")
 	for name: String in ["old", "mid", "new"]:
@@ -58,3 +79,14 @@ func _test_installer() -> void:
 	for byte: int in ps1:
 		ascii = ascii and byte < 128
 	_check(ascii, "build.ps1 只有 ASCII（PowerShell 5.1 才讀得對）")
+
+
+## zip 中央目錄裡某個檔案的 unix 權限（external attributes 的高 16 位）；找不到時 -1。
+func _unix_mode(zip: PackedByteArray, inside: String) -> int:
+	for offset: int in range(zip.size() - 46):
+		if zip.decode_u32(offset) != CENTRAL_HEADER:
+			continue
+		var name_length: int = zip.decode_u16(offset + 28)
+		if zip.slice(offset + 46, offset + 46 + name_length).get_string_from_utf8() == inside:
+			return zip.decode_u32(offset + 38) >> 16
+	return -1

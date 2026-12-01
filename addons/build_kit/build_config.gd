@@ -4,24 +4,27 @@ extends RefCounted
 
 const PATH: String = "res://build.cfg"
 ## 平台 → Godot 的匯出平台名稱（export_presets.cfg 的 platform）
-const PLATFORMS: Dictionary[String, String] = {"web": "Web", "windows": "Windows Desktop", "android": "Android", "ios": "iOS"}
-const TARGETS: PackedStringArray = ["web", "windows", "android", "ios"]
+const PLATFORMS: Dictionary[String, String] = {"web": "Web", "windows": "Windows Desktop", "macos": "macOS", "android": "Android", "ios": "iOS"}
+const TARGETS: PackedStringArray = ["web", "windows", "macos", "android", "ios"]
 ## 要先過這台機器的工具鏈檢查（BuildToolchain）、專案要開 ETC2/ASTC 的目標
 const MOBILE_TARGETS: PackedStringArray = ["android", "ios"]
+const DEFAULT_TEST_TIMEOUT: float = 600.0
 
 ## 輸出檔名的前綴（ElementPath → ElementPath-0.4.2-windows.zip）
 var name: String = ""
 ## 4.8-dev6、4.8-stable…（下載 Godot 與匯出模板用）
 var godot_version: String = ""
-## 要建的平台：web、windows、android、ios（ios 只在 Mac 上建得了）
+## 要建的平台：web、windows、macos、android、ios（ios 只在 Mac 上建得了；macos 哪裡都能建）
 var targets: PackedStringArray = PackedStringArray(["web", "windows"])
 ## 平台 → export_presets.cfg 裡的 preset 名稱
-var presets: Dictionary = {"web": "Web", "windows": "Windows", "android": "Android", "ios": "iOS"}
+var presets: Dictionary = {"web": "Web", "windows": "Windows", "macos": "macOS", "android": "Android", "ios": "iOS"}
 ## 跑測試：傳給 Godot 的參數（前面自動加 --headless --path <專案>）；空 = 不跑
 var test_args: PackedStringArray = PackedStringArray()
+## 跑測試最多幾秒，超過就砍掉、判失敗
+var test_timeout: float = DEFAULT_TEST_TIMEOUT
 ## 跑測試時設定的環境變數（[test_env] 區段，例如 EP_TEST_LANGUAGE="en"）
 var test_env: Dictionary = {}
-## 一起放進 Windows zip 的檔案（相對專案根目錄）：THIRD_PARTY_LICENSES.txt、CHANGELOG.md…
+## 一起放進 Windows、macOS zip 的檔案（相對專案根目錄）：THIRD_PARTY_LICENSES.txt、CHANGELOG.md…
 var bundle: PackedStringArray = PackedStringArray()
 ## 本機 build/ 保留最近幾次建置
 var keep_builds: int = 5
@@ -42,7 +45,7 @@ var device_timeout: float = 60.0
 ## itch.io：user/game；空 = 不上傳
 var itch_target: String = ""
 ## 平台 → itch channel；某個平台的 channel 留空 = 那個平台不上傳
-var itch_channels: Dictionary = {"web": "html5", "windows": "windows", "android": "", "ios": ""}
+var itch_channels: Dictionary = {"web": "html5", "windows": "windows", "macos": "mac", "android": "", "ios": ""}
 
 ## build_kit 自己不出貨的部分，一律排除
 var kit_excludes: PackedStringArray = PackedStringArray(["addons/build_kit/tools/*", "addons/build_kit/templates/*", "addons/build_kit/tests/*"])
@@ -63,6 +66,7 @@ static func load_from(cfg_path: String = PATH) -> BuildConfig:
 	config.godot_version = String(file.get_value("build", "godot_version", ""))
 	config.targets = PackedStringArray(file.get_value("build", "targets", config.targets))
 	config.test_args = PackedStringArray(file.get_value("build", "test_args", config.test_args))
+	config.test_timeout = float(file.get_value("build", "test_timeout", config.test_timeout))
 	config.bundle = PackedStringArray(file.get_value("build", "bundle", config.bundle))
 	config.keep_builds = int(file.get_value("build", "keep_builds", config.keep_builds))
 	for target: String in TARGETS:
@@ -125,6 +129,8 @@ func problems() -> PackedStringArray:
 		found.append("[itch] target「%s」格式不對（例：curtislo226/kings-ball）" % itch_target)
 	found.append_array(BuildDevice.step_problems(device_steps))
 	found.append_array(BuildDevice.launch_arg_problems(device_launch_args))
+	if test_timeout <= 0.0:
+		found.append("[build] test_timeout 要大於 0 秒")
 	if device_timeout <= 0.0:
 		found.append("[device_test] timeout 要大於 0 秒")
 	return found

@@ -24,58 +24,8 @@ const TRANSIENT_STATES: PackedStringArray = ["offline", "authorizing", "connecti
 const LOG_TAG: String = "godot"
 ## launch_args 寫到 App 的這個檔案（user:// = Android 的 files/）
 const LAUNCH_ARGS_FILE: String = "build_kit_launch_args.txt"
-## Runner 單次 adb 呼叫的逾時（秒）
+## 單次 adb 呼叫的逾時（秒）
 const CALL_TIMEOUT: float = 120.0
-
-
-## adb 的執行、等待、時間；測試換成假的。
-class Runner:
-	## 單次呼叫最多幾秒
-	var timeout: float = CALL_TIMEOUT
-
-	## [結束代碼, stdout＋stderr（UTF-8）]；超過 timeout 秒就砍掉程序，結束代碼 -1。
-	# 不用 OS.execute、兩條管線輪流讀，見 ADR-0005
-	func run(program: String, args: PackedStringArray) -> Array:
-		var info: Dictionary = OS.execute_with_pipe(program, args, false)
-		if info.is_empty():
-			return [-1, "無法執行 %s" % program]
-		var pid: int = int(info["pid"])
-		var stdio: FileAccess = info["stdio"]
-		var stderr: FileAccess = info.get("stderr")
-		var bytes := PackedByteArray()
-		var deadline: int = Time.get_ticks_msec() + int(timeout * 1000.0)
-		while OS.is_process_running(pid):
-			var size_before: int = bytes.size()
-			bytes.append_array(_drain(stdio))
-			bytes.append_array(_drain(stderr))
-			if Time.get_ticks_msec() > deadline:
-				OS.kill(pid)
-				bytes.append_array(_drain(stdio))
-				bytes.append_array(_drain(stderr))
-				return [-1, bytes.get_string_from_utf8() + "\n%s %s 超過 %.0f 秒沒有結束（逾時），已砍掉程序；見 %s" % [
-					program.get_file(), " ".join(args), timeout, BuildToolchain.SOP]]
-			if bytes.size() == size_before:
-				OS.delay_msec(10)
-		bytes.append_array(_drain(stdio))
-		bytes.append_array(_drain(stderr))
-		return [OS.get_process_exit_code(pid), bytes.get_string_from_utf8()]
-
-	func sleep(seconds: float) -> void:
-		OS.delay_msec(int(seconds * 1000.0))
-
-	## 秒（只用來算逾時）
-	func now() -> float:
-		return Time.get_ticks_msec() / 1000.0
-
-	## 管線裡目前有的資料（非阻塞）
-	func _drain(pipe: FileAccess) -> PackedByteArray:
-		var bytes := PackedByteArray()
-		while pipe != null:
-			var chunk: PackedByteArray = pipe.get_buffer(65536)
-			if chunk.is_empty():
-				break
-			bytes.append_array(chunk)
-		return bytes
 
 
 var adb: String = ""
@@ -84,7 +34,8 @@ var package: String = ""
 var serial: String = ""
 ## launch 步驟寫給 App 的啟動參數（App 用 received_launch_args() 讀）
 var launch_args: PackedStringArray = PackedStringArray()
-var runner: Runner
+## adb 的執行、等待、時間（測試換成假的）
+var runner: BuildProcess
 ## 最後一次讀到的 logcat（tag godot，只有訊息本身）
 var log_text: String = ""
 ## 最後一次 _pick_once 看到的是暫時的狀態
@@ -95,10 +46,10 @@ var _log_at_launch: String = ""
 var _uses_wait_log: bool = false
 
 
-func _init(adb_path: String, app_package: String, adb_runner: Runner = null) -> void:
+func _init(adb_path: String, app_package: String, adb_runner: BuildProcess = null) -> void:
 	adb = adb_path
 	package = app_package
-	runner = adb_runner if adb_runner != null else Runner.new()
+	runner = adb_runner if adb_runner != null else BuildProcess.new()
 
 
 ## App 這邊：裝置測試寫入的啟動參數（沒有檔案 = 空）。
@@ -166,6 +117,7 @@ static func launch_arg_problems(args: PackedStringArray) -> PackedStringArray:
 
 ## 選裝置（wanted 空 = 唯一一台開著的）；回傳錯誤說明，空 = 成功、serial 設好。暫時狀態時最多等 OFFLINE_WAIT 秒。
 func pick(wanted: String = "") -> String:
+	runner.start_daemon(adb, PackedStringArray(["start-server"]), CALL_TIMEOUT)
 	var deadline: float = runner.now() + OFFLINE_WAIT
 	_transient = false
 	var error: String = _pick_once(wanted)
@@ -177,11 +129,11 @@ func pick(wanted: String = "") -> String:
 
 
 func _pick_once(wanted: String) -> String:
-	var result: Array = runner.run(adb, PackedStringArray(["devices"]))
-	if int(result[0]) != 0:
-		return "adb devices 失敗（結束代碼 %d）：%s" % [result[0], String(result[1]).strip_edges()]
+	var result: BuildProcess.Outcome = _call(PackedStringArray(["devices"]))
+	if result.code != 0:
+		return "adb devices 失敗（結束代碼 %d）：%s" % [result.code, result.text.strip_edges()]
 	var states: Dictionary[String, String] = {}
-	for line: String in String(result[1]).split("\n"):
+	for line: String in result.text.split("\n"):
 		var parts: PackedStringArray = line.strip_edges().split("\t")
 		if parts.size() == 2 and not line.begins_with("*"):
 			states[parts[0]] = parts[1]
@@ -208,9 +160,9 @@ func _pick_once(wanted: String) -> String:
 
 ## adb install -r（保留 App 資料；要從頭來在步驟裡放 clear_data）。
 func install(apk: String) -> String:
-	var result: Array = _adb(["install", "-r", apk])
-	if int(result[0]) != 0 or not String(result[1]).contains("Success"):
-		return "adb install 失敗（結束代碼 %d）：%s" % [result[0], String(result[1]).strip_edges().right(400)]
+	var result: BuildProcess.Outcome = _adb(["install", "-r", apk])
+	if result.code != 0 or not result.text.contains("Success"):
+		return "adb install 失敗（結束代碼 %d）：%s" % [result.code, result.text.strip_edges().right(400)]
 	return ""
 
 
@@ -237,9 +189,9 @@ func cleanup() -> void:
 func wait_for_result(timeout: float) -> BuildTestVerdict:
 	var deadline: float = runner.now() + timeout
 	while true:
-		var result: Array = _adb(["logcat", "-d", "-v", "raw", "-s", LOG_TAG])
-		log_text = String(result[1]).replace("\r", "")
-		var verdict: BuildTestVerdict = BuildTestVerdict.judge(int(result[0]), log_text)
+		var result: BuildProcess.Outcome = _adb(["logcat", "-d", "-v", "raw", "-s", LOG_TAG])
+		log_text = result.text.replace("\r", "")
+		var verdict: BuildTestVerdict = BuildTestVerdict.judge(result.code, log_text)
 		if verdict.ok or verdict.reason.begins_with("腳本出錯"):
 			return verdict
 		if runner.now() >= deadline:
@@ -299,7 +251,7 @@ func _run_step(step: String) -> String:
 
 ## 啟動參數寫成 App 的檔案，不走 intent，見 ADR-0004
 func _write_launch_args() -> String:
-	# 雙引號經過 Windows 命令列與 adb shell 會被拆掉：只用單引號、一個參數一行 echo
+	# 雙引號經過 Windows 命令列與 adb shell 會被拆掉：只用單引號、一個參數一行 echo，見 ADR-0004
 	var lines: PackedStringArray = PackedStringArray(["mkdir -p files", "rm -f files/" + LAUNCH_ARGS_FILE])
 	for arg: String in launch_args:
 		lines.append("echo %s >> files/%s" % [arg, LAUNCH_ARGS_FILE])
@@ -307,7 +259,7 @@ func _write_launch_args() -> String:
 
 
 func _read_log() -> String:
-	return String(_adb(["logcat", "-d", "-v", "raw", "-s", LOG_TAG])[1]).replace("\r", "")
+	return String(_adb(["logcat", "-d", "-v", "raw", "-s", LOG_TAG]).text).replace("\r", "")
 
 
 ## 上一次 launch 之後新印的 log
@@ -318,31 +270,40 @@ func _new_log() -> String:
 
 ## 目前方向的螢幕大小（橫向時寬 > 高）：dumpsys window displays 的 cur=寬x高。
 func _screen_size() -> Vector2i:
-	var text: String = String(_adb(["shell", "dumpsys", "window", "displays"])[1])
+	var text: String = String(_adb(["shell", "dumpsys", "window", "displays"]).text)
 	var found: RegExMatch = RegEx.create_from_string(r"\bcur=(\d+)x(\d+)").search(text)
 	return Vector2i(found.get_string(1).to_int(), found.get_string(2).to_int()) if found != null else Vector2i.ZERO
 
 
 ## 結束代碼 0、輸出有 must（空 = 不檢查）、沒有 must_not（空 = 不檢查）→ ""；否則是錯誤說明。
-func _expect(result: Array, must: String = "", must_not: String = "") -> String:
-	var output: String = String(result[1]).strip_edges()
-	if int(result[0]) != 0 or (not must.is_empty() and not output.contains(must)) or (not must_not.is_empty() and output.contains(must_not)):
-		return "結束代碼 %d：%s" % [result[0], output.right(400)]
+func _expect(result: BuildProcess.Outcome, must: String = "", must_not: String = "") -> String:
+	var output: String = result.text.strip_edges()
+	if result.code != 0 or (not must.is_empty() and not output.contains(must)) or (not must_not.is_empty() and output.contains(must_not)):
+		return "結束代碼 %d：%s" % [result.code, output.right(400)]
 	return ""
 
 
 ## 執行 adb；選好裝置後若 adb 說裝置不見了，等它回來（最多 OFFLINE_WAIT 秒）再重跑一次。
-func _adb(args: PackedStringArray) -> Array:
+func _adb(args: PackedStringArray) -> BuildProcess.Outcome:
 	var full: PackedStringArray = PackedStringArray(["-s", serial]) if not serial.is_empty() else PackedStringArray()
 	full.append_array(args)
-	var result: Array = runner.run(adb, full)
-	if serial.is_empty() or int(result[0]) == 0 or _lost_device_re.search(String(result[1])) == null:
+	var result: BuildProcess.Outcome = _call(full)
+	if serial.is_empty() or result.code == 0 or _lost_device_re.search(result.text) == null:
 		return result
 	var deadline: float = runner.now() + OFFLINE_WAIT
+	runner.start_daemon(adb, PackedStringArray(["start-server"]), CALL_TIMEOUT)
 	while runner.now() < deadline:
 		runner.sleep(POLL_SECONDS)
 		if _pick_once(serial).is_empty():
-			return runner.run(adb, full)
+			return _call(full)
+	return result
+
+
+
+func _call(args: PackedStringArray) -> BuildProcess.Outcome:
+	var result: BuildProcess.Outcome = runner.run(adb, args, CALL_TIMEOUT)
+	if result.timed_out:
+		result.text += "；見 %s" % BuildToolchain.SOP
 	return result
 
 

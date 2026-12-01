@@ -5,7 +5,7 @@
 #   ./build.sh --target=ios --check      only check build.cfg, the iOS preset, templates and Xcode
 #   ./build.sh                           every target in build.cfg this machine can build
 # Options are passed to res://addons/build_kit/tools/build.gd unchanged
-# (--target=web|windows|android|ios|all, --skip-tests, --tests-only, --check, --debug,
+# (--target=web|windows|macos|android|ios|all, --skip-tests, --tests-only, --check, --debug,
 #  --device-test [--device=<serial>]: Android device test, see the build_kit README).
 # Godot is found by: $GODOT_BIN, else the build.cfg godot_version under $GODOT_HOME
 # (default: the folder that holds this project) or /Applications, else "godot" on PATH.

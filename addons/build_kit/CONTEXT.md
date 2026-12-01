@@ -5,7 +5,7 @@
 ## 建置
 
 **目標（Target）**：
-`build.cfg` 的 `targets` 裡的一個平台名稱：`web`、`windows`、`android`、`ios`。每個目標對應 `export_presets.cfg` 裡的一個 preset。
+`build.cfg` 的 `targets` 裡的一個平台名稱：`web`、`windows`、`macos`、`android`、`ios`（前三個是桌面平台，哪台機器都能建）。每個目標對應 `export_presets.cfg` 裡的一個 preset。
 _Avoid_: 平台設定、export target
 
 **專案（Project）**：
@@ -31,6 +31,10 @@ _Avoid_: 用到的素材、引用
 **正式版（Release）**：
 就在 `v*` tag 上、工作區乾淨時建出來的版本（`0.4.2`）。其他都是開發版（`0.4.2-dev.7+a1b2c3d`，有沒提交的修改再加 `.dirty`）。
 _Avoid_: 穩定版、prod
+
+**子程序（Subprocess）**：
+建置過程叫起來的另一個程式：建置前的測試、adb、匯出。都有逾時（匯出還沒有）；逾時被砍掉的不算通過。`git`、`xcodebuild -version`、`chmod` 這類短指令不算，直接用 `OS.execute`。
+_Avoid_: 外部指令、shell
 
 ## 測試判定
 

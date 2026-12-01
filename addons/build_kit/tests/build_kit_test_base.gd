@@ -51,13 +51,29 @@ application/app_store_team_id="ABCDE12345"
 application/bundle_identifier="com.curtislo226.demo"
 application/short_version="1.0"
 application/version="1"
+
+[preset.4]
+
+name="macOS"
+platform="macOS"
+exclude_filter=""
+
+[preset.4.options]
+
+binary_format/architecture="universal"
+codesign/codesign=1
+application/bundle_identifier="com.curtislo226.demo"
+application/short_version="1.0"
+application/version="1"
 """
 const PROJECT_GODOT: String = "config_version=5\n\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
 
-## 假的 adb：照指令前綴依序回傳寫好的輸出（字串或 [結束代碼, 字串]，用完重複最後一個）、記錄呼叫、假的時鐘。
-class FakeAdb extends BuildDevice.Runner:
+## 假的子程序（adb、godot）：照指令前綴依序回傳寫好的輸出（字串、[結束代碼, 字串] 或 BuildProcess.Outcome，用完重複最後一個）、記錄呼叫、假的時鐘。
+class FakeProcess extends BuildProcess:
 	var replies: Array = []
 	var calls: PackedStringArray = PackedStringArray()
+	## 每次 run 的逾時秒數
+	var timeouts: PackedFloat64Array = PackedFloat64Array()
 	var clock: float = 0.0
 
 	func _init(logcat: Array = ["8 / 8 通過"], devices: String = "List of devices attached\nemulator-5554\tdevice\n") -> void:
@@ -69,19 +85,26 @@ class FakeAdb extends BuildDevice.Runner:
 		reply("logcat -d", logcat)
 
 	## 後加的優先（同一個前綴可以蓋掉預設的）
-	func reply(prefix: String, outputs: Array) -> FakeAdb:
+	func reply(prefix: String, outputs: Array) -> FakeProcess:
 		replies.push_front([prefix, outputs.duplicate()])
 		return self
 
-	func run(_program: String, args: PackedStringArray) -> Array:
+	func run(_program: String, args: PackedStringArray, timeout: float = DEFAULT_TIMEOUT) -> BuildProcess.Outcome:
+		timeouts.append(timeout)
 		var command: String = RegEx.create_from_string("^-s \\S+ ").sub(" ".join(args), "")
 		calls.append(command)
 		for entry: Array in replies:
 			if command.begins_with(String(entry[0])):
 				var outputs: Array = entry[1]
 				var output: Variant = outputs[0] if outputs.size() == 1 else outputs.pop_front()
-				return output if output is Array else [0, output]
-		return [0, ""]
+				if output is BuildProcess.Outcome:
+					return output
+				return BuildProcess.Outcome.new(output[0], output[1]) if output is Array else BuildProcess.Outcome.new(0, output)
+		return BuildProcess.Outcome.new(0, "")
+
+	func start_daemon(_program: String, args: PackedStringArray, _timeout: float = DEFAULT_TIMEOUT) -> int:
+		calls.append("daemon " + " ".join(args))
+		return 0
 
 	func sleep(seconds: float) -> void:
 		clock += seconds
@@ -175,9 +198,9 @@ func _ios_machine(os_name: String = "macOS", xcode: String = "Xcode 26.1") -> Bu
 
 
 ## 裝置測試用的 pipeline：假的 Android 工具鏈（有 adb）、假的 adb、build.cfg 可以覆寫（[device_test] 的 steps、launch_args、timeout）。
-func _device_pipeline(adb: FakeAdb, overrides: Dictionary = {}) -> BuildPipeline:
+func _device_pipeline(adb: FakeProcess, overrides: Dictionary = {}) -> BuildPipeline:
 	_write(_dir.path_join("export_presets.cfg"), PRESETS)
 	var pipeline := BuildPipeline.new(_config(overrides))
 	pipeline.toolchains = {"android": _android_machine(), "ios": _ios_machine("Windows")}
-	pipeline.device_runner = adb
+	pipeline.runner = adb
 	return pipeline

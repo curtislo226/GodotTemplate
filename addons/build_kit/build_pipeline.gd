@@ -6,7 +6,7 @@ const EXPECTED: Dictionary = {"web": ["index.html", "index.pck", "index.wasm"]}
 const EXPORT_LOG_TAIL: int = 30
 
 
-## 一次執行的結果；outputs 給 CI（version、dir、<平台>_dir、<平台>_zip 或 android_apk、itch_<平台>…）。
+## 一次執行的結果；outputs 給 CI（version、dir、<平台>_dir、<平台>_zip 或 android_apk、itch_<平台>…；macos_app_zip 是 Godot 匯出的 zip，上傳 itch 用 macos_zip）。
 class Result:
 	var ok: bool = true
 	var lines: PackedStringArray = PackedStringArray()
@@ -27,8 +27,8 @@ var _godot: String = OS.get_executable_path()
 var _result: Result
 ## 手機目標 → 這台機器的工具鏈（測試換成假的）
 var toolchains: Dictionary = {"android": BuildAndroid.for_this_machine(), "ios": BuildIos.for_this_machine()}
-## 裝置測試的 adb 呼叫（null = 真的 adb；測試換成假的 BuildDevice.Runner）
-var device_runner: BuildDevice.Runner = null
+## 跑測試與裝置測試的 adb 都經過它（測試換成假的）；匯出還沒有
+var runner: BuildProcess = BuildProcess.new()
 
 
 func _init(config: BuildConfig) -> void:
@@ -101,7 +101,7 @@ func device_test(apk: String, serial: String = "") -> Result:
 		_fail("裝置測試：" + problem)
 	if not problems.is_empty():
 		return _result
-	var device := BuildDevice.new(adb, package, device_runner)
+	var device := BuildDevice.new(adb, package, runner)
 	device.launch_args = _config.device_launch_args
 	var error: String = device.pick(serial)
 	if error.is_empty():
@@ -194,17 +194,16 @@ func _test_into() -> bool:
 	_say("跑測試：godot %s" % " ".join(_config.test_args))
 	for key: String in _config.test_env:
 		OS.set_environment(key, _config.test_env[key])
-	var output: Array = []
-	var code: int = OS.execute(_godot, args, output, true)
+	var run: BuildProcess.Outcome = runner.run(_godot, args, _config.test_timeout)
 	for key: String in _config.test_env:
 		OS.unset_environment(key)
-	var verdict: BuildTestVerdict = BuildTestVerdict.judge(code, "
-".join(output))
+	var verdict: BuildTestVerdict = BuildTestVerdict.judge(run.code, run.text, run.timed_out)
 	if verdict.ok:
 		_say("測試通過（%s）" % verdict.summary())
 		return true
-	_print_tail(output, 200)
-	_fail("測試失敗：%s" % verdict.reason)
+	_print_tail([run.text], 200)
+	_fail("測試失敗：%s%s" % [verdict.reason,
+		"（超過 %d 秒，build.cfg 的 [build] test_timeout）" % roundi(_config.test_timeout) if run.timed_out else ""])
 	return false
 
 
@@ -244,6 +243,8 @@ func _export(target: String, version: BuildVersion, out_dir: String, debug: bool
 	var main_file: String = "%s.exe" % _config.name
 	if target == "web":
 		main_file = "index.html"
+	elif target == "macos":
+		main_file = "%s.zip" % _config.name
 	elif toolchain != null:
 		main_file = toolchain.export_file(_config.name, version.file_text())
 	var preset: String = _config.presets[target]
@@ -265,6 +266,8 @@ func _export(target: String, version: BuildVersion, out_dir: String, debug: bool
 		return false
 	if toolchain != null and toolchain.artifact_extension() != "zip":
 		_result.outputs["%s_%s" % [target, toolchain.artifact_extension()]] = dir.path_join(main_file)
+	if target == "macos":
+		_result.outputs["macos_app_zip"] = dir.path_join(main_file)
 	_result.outputs["%s_dir" % target] = dir
 	return true
 
@@ -281,7 +284,11 @@ func _package(targets: PackedStringArray, version: BuildVersion, out_dir: String
 		if toolchains.has(target) and (toolchains[target] as BuildToolchain).artifact_extension() != "zip":
 			continue
 		var zip: String = out_dir.path_join(artifact_file(_config.name, version.file_text(), target))
-		var error: Error = BuildPackager.zip_dir(_result.outputs["%s_dir" % target], zip, extra if target == "windows" else {})
+		var error: Error
+		if target == "macos":
+			error = BuildPackager.append_to_copy(_result.outputs["macos_app_zip"], zip, extra)
+		else:
+			error = BuildPackager.zip_dir(_result.outputs["%s_dir" % target], zip, extra if target == "windows" else {})
 		if error != OK:
 			_fail("打包 %s 失敗：%s" % [target, error_string(error)])
 			return false
@@ -318,12 +325,14 @@ func _is_git_repo() -> bool:
 	return not BuildVersion.git(_project, ["rev-parse", "--git-dir"]).is_empty()
 
 
+## 印出輸出的最後 count 行，也記進 Result.lines。
 func _print_tail(output: Array, count: int) -> void:
 	var all: PackedStringArray = PackedStringArray()
 	for chunk: Variant in output:
-		all.append_array(String(chunk).split("\n"))
+		all.append_array(String(chunk).replace("\r", "").split("\n"))
 	for line: String in all.slice(maxi(0, all.size() - count)):
 		if not line.strip_edges().is_empty():
+			_result.lines.append("    " + line)
 			print("    " + line)
 
 

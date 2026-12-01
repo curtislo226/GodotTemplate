@@ -38,6 +38,7 @@ func _test_pipeline() -> void:
 	var config: BuildConfig = _config()
 	var result: BuildPipeline.Result = BuildPipeline.new(config).check()
 	_check(result.ok, "check：設定、preset、Godot 版本都對：%s" % result.lines)
+	_check(BuildPipeline.new(config).check(PackedStringArray(["macos"])).ok, "check：macos 是桌面平台，任何機器都不略過")
 	result = BuildPipeline.new(config).check(PackedStringArray(["web", "linux"]))
 	_check(not result.ok and "\n".join(result.lines).contains("「linux」"), "check：不認得的平台")
 	var pipeline := BuildPipeline.new(config)
@@ -77,6 +78,22 @@ func _test_pipeline() -> void:
 	config.test_args = PackedStringArray(["-s", FIXTURE + "exit_with.gd", "--", "env:LOC_TEST"])
 	config.test_env = {"LOC_TEST": "7"}
 	_check(not BuildPipeline.new(config).test().ok and OS.get_environment("LOC_TEST").is_empty(), "test：[test_env] 傳給測試（結束代碼 7），之後清掉")
+	config.test_env = {}
+	config.test_args = PackedStringArray(["-s", FIXTURE + "exit_with.gd", "--", "1", "中文輸出：第二項失敗"])
+	result = BuildPipeline.new(config).test()
+	_check(not result.ok and result.lines.has("    中文輸出：第二項失敗"), "test：失敗時印出的測試輸出，中文照原樣（Windows 不變亂碼）：%s" % result.lines)
+	config.test_args = PackedStringArray(["-s", "res://tests/run.gd"])
+	config.test_timeout = 42.0
+	var pipeline_with_fake := BuildPipeline.new(config)
+	var fake := FakeProcess.new().reply("--headless", ["5 / 5 通過"])
+	pipeline_with_fake.runner = fake
+	_check(pipeline_with_fake.test().ok and fake.count("--headless --path") == 1 and fake.calls[0].ends_with("-s res://tests/run.gd") and fake.timeouts[0] == 42.0,
+		"test：子程序經過可以換掉的 runner，逾時是 build.cfg 的 test_timeout：%s %s" % [fake.calls, fake.timeouts])
+	pipeline_with_fake.runner = FakeProcess.new().reply("--headless", [BuildProcess.Outcome.new(-1, "2 / 5 通過
+godot 超過 42 秒沒有結束（逾時），已砍掉程序", true)])
+	result = pipeline_with_fake.test()
+	_check(not result.ok and result.lines[-1].contains("逾時") and result.lines[-1].contains("test_timeout"),
+		"test：測試卡住超過逾時 → 失敗、說明是逾時：%s" % result.lines[-1])
 	var outputs := BuildPipeline.Result.new()
 	outputs.outputs = {"version": "0.4.2", "release": true, "web_dir": "/b/web", "itch_web": ""}
 	_check(outputs.github_output() == "version=0.4.2\nrelease=true\nweb_dir=/b/web\nitch_web=\n", "GITHUB_OUTPUT 的格式（ci.yml 依賴這些 key）")
