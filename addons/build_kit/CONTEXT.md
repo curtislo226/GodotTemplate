@@ -33,8 +33,10 @@ _Avoid_: 用到的素材、引用
 _Avoid_: 穩定版、prod
 
 **子程序（Subprocess）**：
-建置過程叫起來的另一個程式：建置前的測試、adb、匯出。都有逾時（匯出還沒有）；逾時被砍掉的不算通過。`git`、`xcodebuild -version`、`chmod` 這類短指令不算，直接用 `OS.execute`。
+建置過程叫起來的另一個程式：建置前的測試、adb、匯出。都有逾時；逾時被砍掉的不算通過。`git`、`xcodebuild -version`、`chmod` 這類短指令不算，直接用 `OS.execute`。
 _Avoid_: 外部指令、shell
+
+套件清單、部分複本、內容雜湊是跨套件的名詞，定義在根目錄 `CONTEXT.md`；build_kit 的 `BuildPackages` 負責讀寫清單與驗證。
 
 ## 測試判定
 

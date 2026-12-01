@@ -7,6 +7,7 @@
 #   artifact 上傳失敗只印警告；建不出成品照樣失敗
 #   macOS（build.cfg 的 targets 有 macos）：和 Web、Windows 一起在 Linux runner 建（ad-hoc 簽章）；itch 推打包好的 zip（保留執行權限）
 #   iOS 不在 CI 建，由 Mac Agent 在 iOS 建置機上建
+#   這份只讀 build.gd 寫進 $GITHUB_OUTPUT 的結果（要不要建 android、SDK 套件、itch 推什麼），不自己解析 build.cfg
 name: Build
 
 on:
@@ -33,11 +34,15 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      android: ${{ steps.tests.outputs.android }}
+      android_sdk_packages: ${{ steps.tests.outputs.android_sdk_packages }}
     steps:
       - uses: actions/checkout@v7
       - id: godot
         uses: ./.github/actions/setup-godot
       - name: Tests
+        id: tests
         run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --tests-only'
 
   build:
@@ -82,17 +87,11 @@ jobs:
           if [ -f CHANGELOG.md ]; then notes=(--notes-file CHANGELOG.md); fi
           gh release create "$GITHUB_REF_NAME" "$DIR"/*.zip --title "$GITHUB_REF_NAME" "${notes[@]}"
       - name: Upload to itch.io
-        if: steps.build.outputs.itch_target != '' && (startsWith(github.ref, 'refs/tags/v') || inputs.upload)
+        if: steps.build.outputs.itch_pushes != '' && (startsWith(github.ref, 'refs/tags/v') || inputs.upload)
         env:
           BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-          TARGET: ${{ steps.build.outputs.itch_target }}
           VERSION: ${{ steps.build.outputs.version }}
-          WEB_DIR: ${{ steps.build.outputs.web_dir }}
-          WEB_CHANNEL: ${{ steps.build.outputs.itch_web }}
-          WINDOWS_DIR: ${{ steps.build.outputs.windows_dir }}
-          WINDOWS_CHANNEL: ${{ steps.build.outputs.itch_windows }}
-          MACOS_ZIP: ${{ steps.build.outputs.macos_zip }}
-          MACOS_CHANNEL: ${{ steps.build.outputs.itch_macos }}
+          PUSHES: ${{ steps.build.outputs.itch_pushes }}
         run: |
           set -euo pipefail
           if [ -z "$BUTLER_API_KEY" ]; then
@@ -102,13 +101,14 @@ jobs:
           curl -fsSL -o butler.zip "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
           unzip -q butler.zip -d butler
           chmod +x butler/butler
-          if [ -n "$WEB_DIR" ] && [ -n "$WEB_CHANNEL" ]; then ./butler/butler push "$WEB_DIR" "${TARGET}:${WEB_CHANNEL}" --userversion "$VERSION"; fi
-          if [ -n "$WINDOWS_DIR" ] && [ -n "$WINDOWS_CHANNEL" ]; then ./butler/butler push "$WINDOWS_DIR" "${TARGET}:${WINDOWS_CHANNEL}" --userversion "$VERSION"; fi
-          if [ -n "$MACOS_ZIP" ] && [ -n "$MACOS_CHANNEL" ]; then ./butler/butler push "$MACOS_ZIP" "${TARGET}:${MACOS_CHANNEL}" --userversion "$VERSION"; fi
+          while IFS=$'	' read -r path channel; do
+            [ -n "$path" ] || continue
+            ./butler/butler push "$path" "$channel" --userversion "$VERSION"
+          done <<< "$PUSHES"
 
   android:
-    needs: build
-    if: (github.event_name == 'workflow_dispatch' && inputs.android) || startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build]
+    if: needs.test.outputs.android == 'true' && ((github.event_name == 'workflow_dispatch' && inputs.android) || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -117,37 +117,23 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - id: wants
-        run: |
-          set -euo pipefail
-          if grep -Eq '^[[:space:]]*targets[[:space:]]*=.*"android"' build.cfg; then
-            echo "android=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::build.cfg 的 targets 沒有 android，略過 Android 建置"
-            echo "android=false" >> "$GITHUB_OUTPUT"
-          fi
       - id: godot
-        if: steps.wants.outputs.android == 'true'
         uses: ./.github/actions/setup-godot
         with:
           templates: "true"
       - uses: actions/setup-java@v5
-        if: steps.wants.outputs.android == 'true'
         with:
           distribution: temurin
           java-version: "17"
       - name: Android SDK packages
-        if: steps.wants.outputs.android == 'true'
+        env:
+          PACKAGES: ${{ needs.test.outputs.android_sdk_packages }}
         run: |
           set -euo pipefail
-          # 照 build.cfg 的 [android] sdk_packages 安裝
-          line="$(sed -n 's/^[[:space:]]*sdk_packages[[:space:]]*=[[:space:]]*PackedStringArray(\(.*\)).*/\1/p' build.cfg | head -n 1)"
-          if [ -z "$line" ]; then line='"platform-tools", "build-tools;36.1.0", "platforms;android-36"'; fi
-          mapfile -t packages < <(grep -o '"[^"]*"' <<< "$line" | tr -d '"')
+          read -ra packages <<< "$PACKAGES"
           echo "安裝：${packages[*]}"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "${packages[@]}" > "${RUNNER_TEMP}/sdkmanager.log" || { tail -n 40 "${RUNNER_TEMP}/sdkmanager.log"; exit 1; }
       - name: Debug keystore
-        if: steps.wants.outputs.android == 'true'
         run: |
           set -euo pipefail
           keytool -genkeypair -keystore "${RUNNER_TEMP}/debug.keystore" -storepass android -alias androiddebugkey -keypass android             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" > /dev/null 2>&1
@@ -158,11 +144,9 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Build debug APK
         id: debug
-        if: steps.wants.outputs.android == 'true'
         run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --target=android --debug'
       - name: Keep the debug APK
         id: keep_debug
-        if: steps.wants.outputs.android == 'true'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -174,7 +158,6 @@ jobs:
         run: echo "::warning::debug APK 沒有存成 artifact（上傳失敗，常見原因是帳號的 artifact 儲存配額用完）。APK 其實有建出來，建置本身沒問題；要拿 APK 請在本機用 ./build.ps1 -Target android -DebugBuild 建"
       - name: Release keystore
         id: keystore
-        if: steps.wants.outputs.android == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}

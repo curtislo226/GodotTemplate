@@ -11,8 +11,13 @@ const STEPS: Dictionary[String, String] = {
 	"home": "按 Home 把 App 切到背景",
 	"clear_data": "清掉 App 的資料（pm clear；等於第一次安裝）",
 	"tap": "tap:<x>,<y>：點一下螢幕（比例 0–1）",
+	"tap_node": "tap_node:<名稱>：點 launch 之後最後一份畫面快照裡這個節點的矩形中心（名稱沒有空白）",
 	"swipe": "swipe:<x1>,<y1>,<x2>,<y2>[,<毫秒>]：拖曳（比例 0–1；預設 300 毫秒）",
 }
+## 畫面快照的格式是 capture_kit 的契約（它的 README「畫面快照的格式」）；build_kit 不依賴 capture_kit，自己解析
+const SNAPSHOT_BEGIN: String = "UI-SNAPSHOT:"
+const SNAPSHOT_END: String = "UI-SNAPSHOT-END"
+const SNAPSHOT_NODE_LINE: String = "(\\S+)  \"((?:[^\"\\\\]|\\\\.)*)\"  \\[(-?\\d+),(-?\\d+) (\\d+)×(\\d+)\\]  disabled=(true|false)\\s*$"
 const DEFAULT_STEPS: PackedStringArray = ["launch", "wait:5"]
 const MAX_WAIT: float = 600.0
 ## 讀 logcat 的間隔（秒）
@@ -40,10 +45,10 @@ var runner: BuildProcess
 var log_text: String = ""
 ## 最後一次 _pick_once 看到的是暫時的狀態
 var _transient: bool = false
-## 最後一次 launch 之前 logcat 的內容（wait_log 只看這之後新印的）
+## 最後一次 launch 之前 logcat 的內容（wait_log、tap_node 只看這之後新印的）
 var _log_at_launch: String = ""
-## 步驟裡有 wait_log 時才在 launch 前讀 logcat
-var _uses_wait_log: bool = false
+## 步驟裡有 wait_log、tap_node 時才在 launch 前讀 logcat
+var _reads_log_since_launch: bool = false
 
 
 func _init(adb_path: String, app_package: String, adb_runner: BuildProcess = null) -> void:
@@ -82,6 +87,10 @@ static func _step_problem(step: String) -> String:
 		if text.strip_edges().is_empty() or not seconds.is_valid_float() or seconds.to_float() <= 0.0 or seconds.to_float() > MAX_WAIT:
 			return "要寫成 wait_log:<文字>,<最多秒>，0 < 秒 ≤ %d" % MAX_WAIT
 		return ""
+	if name == "tap_node":
+		if arg.is_empty() or RegEx.create_from_string("\\s").search(arg) != null:
+			return "要寫成 tap_node:<名稱>，名稱是畫面快照裡的節點名稱（沒有空白，Node 名稱的空白在快照裡是 _）"
+		return ""
 	var numbers: PackedFloat64Array = PackedFloat64Array()
 	for part: String in arg.split(",", false):
 		if not part.strip_edges().is_valid_float():
@@ -104,6 +113,33 @@ static func _step_problem(step: String) -> String:
 			if step.contains(":"):
 				return "這個步驟沒有參數（%s）" % STEPS[name]
 	return ""
+
+
+## logcat 裡最後一份印完的畫面快照（capture_kit 的格式）的節點：[{name, rect: Rect2i, disabled}]；沒有時回傳 []。
+static func snapshot_nodes(log: String) -> Array[Dictionary]:
+	var lines: PackedStringArray = log.split("\n")
+	var end: int = _last_line_containing(lines, SNAPSHOT_END, lines.size())
+	var begin: int = _last_line_containing(lines, SNAPSHOT_BEGIN, end)
+	var nodes: Array[Dictionary] = []
+	if end < 0 or begin < 0:
+		return nodes
+	var pattern: RegEx = RegEx.create_from_string(SNAPSHOT_NODE_LINE)
+	for i: int in range(begin + 1, end):
+		var found: RegExMatch = pattern.search(lines[i].strip_edges(false, true))
+		if found != null:
+			nodes.append({
+				"name": found.get_string(1),
+				"rect": Rect2i(found.get_string(3).to_int(), found.get_string(4).to_int(), found.get_string(5).to_int(), found.get_string(6).to_int()),
+				"disabled": found.get_string(7) == "true",
+			})
+	return nodes
+
+
+static func _last_line_containing(lines: PackedStringArray, text: String, before: int) -> int:
+	for i: int in range(before - 1, -1, -1):
+		if lines[i].contains(text):
+			return i
+	return -1
 
 
 ## 啟動參數的問題：只收英數與 _ . = : / -（會經過 adb shell 與 sh -c）。
@@ -169,7 +205,7 @@ func install(apk: String) -> String:
 ## 清掉 logcat、照順序執行步驟（步驟先用 step_problems 檢查過）。錯誤時回傳說明，停在那一步。
 func run_steps(steps: PackedStringArray, on_step: Callable = Callable()) -> String:
 	_adb(["logcat", "-c"])
-	_uses_wait_log = Array(steps).any(func(step: String) -> bool: return step.begins_with("wait_log:"))
+	_reads_log_since_launch = Array(steps).any(func(step: String) -> bool: return step.begins_with("wait_log:") or step.begins_with("tap_node:"))
 	for step: String in steps:
 		if on_step.is_valid():
 			on_step.call(step)
@@ -221,7 +257,7 @@ func _run_step(step: String) -> String:
 				runner.sleep(1.0)
 			return ""
 		"launch":
-			if _uses_wait_log:
+			if _reads_log_since_launch:
 				_log_at_launch = _read_log()
 			if not launch_args.is_empty():
 				var write: String = _write_launch_args()
@@ -246,7 +282,27 @@ func _run_step(step: String) -> String:
 			if name == "swipe":
 				args.append(str(roundi(numbers[4])) if numbers.size() == 5 else "300")
 			return _expect(_adb(args))
+		"tap_node":
+			return _tap_node(step.substr(name.length() + 1))
 	return "不認得的步驟"
+
+
+func _tap_node(node_name: String) -> String:
+	var log: String = _new_log()
+	if not log.contains(SNAPSHOT_END):
+		return ("App 從上一次 launch 之後沒有印畫面快照（%s）：遊戲要掛 capture_kit 的 CapSnapshot autoload、用 debug 建置；"
+			+ "剛啟動時還沒有快照，前面先 tap 一下空白處再 wait:1") % SNAPSHOT_BEGIN
+	var nodes: Array[Dictionary] = snapshot_nodes(log)
+	var matches: Array[Dictionary] = nodes.filter(func(node: Dictionary) -> bool: return node.name == node_name)
+	if matches.is_empty():
+		var names: PackedStringArray = PackedStringArray(nodes.map(func(node: Dictionary) -> String: return node.name))
+		return "最後一份畫面快照裡沒有「%s」（有：%s）" % [node_name, ", ".join(names) if not names.is_empty() else "沒有節點"]
+	if matches.size() > 1:
+		return "最後一份畫面快照裡有 %d 個「%s」：在場景裡取唯一的名稱" % [matches.size(), node_name]
+	if matches[0].disabled:
+		return "「%s」是 disabled（點了也沒反應）" % node_name
+	var center: Vector2i = (matches[0].rect as Rect2i).get_center()
+	return _expect(_adb(["shell", "input", "tap", str(center.x), str(center.y)]))
 
 
 ## 啟動參數寫成 App 的檔案，不走 intent，見 ADR-0004

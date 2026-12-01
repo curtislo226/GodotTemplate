@@ -6,5 +6,5 @@ ADR-0005 的做法（`execute_with_pipe`、輪流讀兩條管線、UTF-8、逾�
 ## Consequences
 
 - 刻意不走 `BuildProcess` 的：`BuildVersion` 的 `git`、`BuildIos` 的 `xcodebuild -version`、`BuildInstaller` 的 `chmod`——瞬間結束、輸出不轉印、不需要逾時。
-- 匯出（`BuildPipeline._export`）還是 `OS.execute`：沒有逾時、Windows 上輸出可能亂碼。等 GodotToolBox#40 改完匯出再接上 `runner`。
+- 匯出（`BuildPipeline._export`）在 0.6.1 接上 `runner`（GodotToolBox#57）：逾時另設 `[build] export_timeout`（預設 1800 秒），和測試的 `test_timeout` 分開——匯出慢的是專案大小，不是測試數量。
 - 舊的 `BuildDevice.Runner`／`device_runner`／`run()` 回傳 `[code, text]` 不相容；只有 build_kit 自己的測試用到（README「遷移」0.5.5 → 0.5.6）。

@@ -4,20 +4,27 @@ extends RefCounted
 
 const EXPECTED: Dictionary = {"web": ["index.html", "index.pck", "index.wasm"]}
 const EXPORT_LOG_TAIL: int = 30
+## 上傳 itch 的平台 → 推哪個產物（outputs 的 key）；手機目標不推
+const ITCH_UPLOADS: Dictionary = {"web": "web_dir", "windows": "windows_dir", "macos": "macos_zip"}
+const MULTILINE_DELIMITER: String = "BUILD_KIT_EOF"
 
 
-## 一次執行的結果；outputs 給 CI（version、dir、<平台>_dir、<平台>_zip 或 android_apk、itch_<平台>…；macos_app_zip 是 Godot 匯出的 zip，上傳 itch 用 macos_zip）。
+## 一次執行的結果；outputs 給 CI（android、android_sdk_packages、version、dir、<平台>_dir、<平台>_zip 或 android_apk、itch_pushes…）。
 class Result:
 	var ok: bool = true
 	var lines: PackedStringArray = PackedStringArray()
 	var outputs: Dictionary = {}
 
-	## $GITHUB_OUTPUT 的格式（key=value，一行一個）
+	## $GITHUB_OUTPUT 的格式（key=value，一行一個；多行的值用 key<<分隔字串）
 	func github_output() -> String:
 		var text: String = ""
 		for key: String in outputs:
 			var value: Variant = outputs[key]
-			text += "%s=%s\n" % [key, str(value).to_lower() if value is bool else str(value)]
+			var line: String = str(value).to_lower() if value is bool else str(value)
+			if line.contains("\n"):
+				text += "%s<<%s\n%s\n%s\n" % [key, MULTILINE_DELIMITER, line, MULTILINE_DELIMITER]
+			else:
+				text += "%s=%s\n" % [key, line]
 		return text
 
 
@@ -27,7 +34,7 @@ var _godot: String = OS.get_executable_path()
 var _result: Result
 ## 手機目標 → 這台機器的工具鏈（測試換成假的）
 var toolchains: Dictionary = {"android": BuildAndroid.for_this_machine(), "ios": BuildIos.for_this_machine()}
-## 跑測試與裝置測試的 adb 都經過它（測試換成假的）；匯出還沒有
+## 建置前的測試、匯出、裝置測試的 adb 都經過它（測試換成假的）
 var runner: BuildProcess = BuildProcess.new()
 
 
@@ -53,7 +60,8 @@ func test() -> Result:
 		for problem: String in problems:
 			_fail("設定問題：" + problem)
 		return _result
-	_test_into()
+	if _packages_intact():
+		_test_into()
 	return _result
 
 
@@ -119,7 +127,7 @@ func device_test(apk: String, serial: String = "") -> Result:
 	device.cleanup()
 	_result.outputs["device_passed"] = verdict.passed
 	_result.outputs["device_total"] = verdict.total
-	_print_tail([device.log_text], 40)
+	_print_tail(device.log_text, 40)
 	if verdict.ok:
 		_say("裝置測試通過（%s）" % verdict.summary())
 	else:
@@ -131,6 +139,7 @@ func device_test(apk: String, serial: String = "") -> Result:
 
 func _begin() -> void:
 	_result = Result.new()
+	_result.outputs = _config.ci_outputs()
 	if BuildPresets.recover(_project):
 		_say("上次建置沒有正常結束：已還原 export_presets.cfg")
 	var info: String = ProjectSettings.globalize_path(BuildInfo.GENERATED_PATH)
@@ -176,6 +185,17 @@ func _check_into(targets: PackedStringArray, debug: bool) -> bool:
 	_warn_if_presets_untracked()
 	for problem: String in problems:
 		_fail("設定問題：" + problem)
+	return _packages_intact() and problems.is_empty()
+
+
+## packages.cfg 列的套件都和記錄的內容雜湊相同（沒有 packages.cfg 也算）；不同的逐一 _fail。
+func _packages_intact() -> bool:
+	var packages := BuildPackages.new(_project)
+	var problems: PackedStringArray = packages.problems()
+	for problem: String in problems:
+		_fail("套件清單：" + problem)
+	if problems.is_empty() and packages.exists():
+		_say("%s：%d 個套件和記錄的內容相同（%s）" % [BuildPackages.FILE_NAME, packages.entries.size(), ", ".join(packages.entries.keys())])
 	return problems.is_empty()
 
 
@@ -201,7 +221,7 @@ func _test_into() -> bool:
 	if verdict.ok:
 		_say("測試通過（%s）" % verdict.summary())
 		return true
-	_print_tail([run.text], 200)
+	_print_tail(run.text, 200)
 	_fail("測試失敗：%s%s" % [verdict.reason,
 		"（超過 %d 秒，build.cfg 的 [build] test_timeout）" % roundi(_config.test_timeout) if run.timed_out else ""])
 	return false
@@ -249,19 +269,20 @@ func _export(target: String, version: BuildVersion, out_dir: String, debug: bool
 		main_file = toolchain.export_file(_config.name, version.file_text())
 	var preset: String = _config.presets[target]
 	_say("匯出 %s（preset「%s」）" % [target, preset])
-	var output: Array = []
-	var code: int = OS.execute(_godot, PackedStringArray(["--headless", "--path", _project,
-		"--export-debug" if debug else "--export-release", preset, dir.path_join(main_file)]), output, true)
+	var run: BuildProcess.Outcome = runner.run(_godot, PackedStringArray(["--headless", "--path", _project,
+		"--export-debug" if debug else "--export-release", preset, dir.path_join(main_file)]), _config.export_timeout)
 	var missing: PackedStringArray = PackedStringArray()
 	var expected: Array = EXPECTED.get(target, Array(toolchain.expected_outputs(main_file)) if toolchain != null else [main_file])
 	for file: Variant in expected:
 		var produced: String = dir.path_join(String(file))
 		if not (DirAccess.dir_exists_absolute(produced) if String(file).ends_with("/") else FileAccess.file_exists(produced)):
 			missing.append(String(file))
-	if code != 0 or not missing.is_empty():
-		_print_tail(output, EXPORT_LOG_TAIL)
-		_fail("%s 匯出失敗（結束代碼 %d%s；匯出模板裝了嗎？上面是 Godot 輸出的最後幾行）%s"
-			% [target, code, "，少了 " + ", ".join(missing) if not missing.is_empty() else "",
+	if run.code != 0 or not missing.is_empty():
+		_print_tail(run.text, EXPORT_LOG_TAIL)
+		var how: String = "超過 %d 秒，build.cfg 的 [build] export_timeout" % roundi(_config.export_timeout) if run.timed_out \
+			else "結束代碼 %d" % run.code
+		_fail("%s 匯出失敗（%s%s；匯出模板裝了嗎？上面是 Godot 輸出的最後幾行）%s"
+			% [target, how, "，少了 " + ", ".join(missing) if not missing.is_empty() else "",
 			"\n  " + toolchain.failure_hint() if toolchain != null else ""])
 		return false
 	if toolchain != null and toolchain.artifact_extension() != "zip":
@@ -307,10 +328,19 @@ func _package(targets: PackedStringArray, version: BuildVersion, out_dir: String
 	_result.outputs["version_file"] = version.file_text()
 	_result.outputs["release"] = version.is_release()
 	_result.outputs["dir"] = out_dir
-	_result.outputs["itch_target"] = _config.itch_target
-	for target: String in targets:
-		_result.outputs["itch_%s" % target] = _config.itch_channels.get(target, "")
+	_result.outputs["itch_pushes"] = _itch_pushes(targets)
 	return true
+
+
+## butler push 的參數，一行一個「路徑<Tab>user/game:channel」；沒有 [itch] target、channel 空的、手機目標不推。
+func _itch_pushes(targets: PackedStringArray) -> String:
+	var pushes: PackedStringArray = PackedStringArray()
+	for target: String in targets:
+		var channel: String = String(_config.itch_channels.get(target, ""))
+		if _config.itch_target.is_empty() or channel.is_empty() or not ITCH_UPLOADS.has(target):
+			continue
+		pushes.append("%s\t%s:%s" % [_result.outputs[ITCH_UPLOADS[target]], _config.itch_target, channel])
+	return "\n".join(pushes)
 
 
 func _presets_for(targets: PackedStringArray) -> Dictionary:
@@ -325,11 +355,9 @@ func _is_git_repo() -> bool:
 	return not BuildVersion.git(_project, ["rev-parse", "--git-dir"]).is_empty()
 
 
-## 印出輸出的最後 count 行，也記進 Result.lines。
-func _print_tail(output: Array, count: int) -> void:
-	var all: PackedStringArray = PackedStringArray()
-	for chunk: Variant in output:
-		all.append_array(String(chunk).replace("\r", "").split("\n"))
+## 印出 text 的最後 count 行，也記進 Result.lines。
+func _print_tail(text: String, count: int) -> void:
+	var all: PackedStringArray = text.replace("\r", "").split("\n")
 	for line: String in all.slice(maxi(0, all.size() - count)):
 		if not line.strip_edges().is_empty():
 			_result.lines.append("    " + line)

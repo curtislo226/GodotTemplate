@@ -9,6 +9,7 @@ const TARGETS: PackedStringArray = ["web", "windows", "macos", "android", "ios"]
 ## 要先過這台機器的工具鏈檢查（BuildToolchain）、專案要開 ETC2/ASTC 的目標
 const MOBILE_TARGETS: PackedStringArray = ["android", "ios"]
 const DEFAULT_TEST_TIMEOUT: float = 600.0
+const DEFAULT_EXPORT_TIMEOUT: float = 1800.0
 
 ## 輸出檔名的前綴（ElementPath → ElementPath-0.4.2-windows.zip）
 var name: String = ""
@@ -22,6 +23,8 @@ var presets: Dictionary = {"web": "Web", "windows": "Windows", "macos": "macOS",
 var test_args: PackedStringArray = PackedStringArray()
 ## 跑測試最多幾秒，超過就砍掉、判失敗
 var test_timeout: float = DEFAULT_TEST_TIMEOUT
+## 匯出一個平台最多幾秒，超過就砍掉、判失敗
+var export_timeout: float = DEFAULT_EXPORT_TIMEOUT
 ## 跑測試時設定的環境變數（[test_env] 區段，例如 EP_TEST_LANGUAGE="en"）
 var test_env: Dictionary = {}
 ## 一起放進 Windows、macOS zip 的檔案（相對專案根目錄）：THIRD_PARTY_LICENSES.txt、CHANGELOG.md…
@@ -67,6 +70,7 @@ static func load_from(cfg_path: String = PATH) -> BuildConfig:
 	config.targets = PackedStringArray(file.get_value("build", "targets", config.targets))
 	config.test_args = PackedStringArray(file.get_value("build", "test_args", config.test_args))
 	config.test_timeout = float(file.get_value("build", "test_timeout", config.test_timeout))
+	config.export_timeout = float(file.get_value("build", "export_timeout", config.export_timeout))
 	config.bundle = PackedStringArray(file.get_value("build", "bundle", config.bundle))
 	config.keep_builds = int(file.get_value("build", "keep_builds", config.keep_builds))
 	for target: String in TARGETS:
@@ -131,6 +135,8 @@ func problems() -> PackedStringArray:
 	found.append_array(BuildDevice.launch_arg_problems(device_launch_args))
 	if test_timeout <= 0.0:
 		found.append("[build] test_timeout 要大於 0 秒")
+	if export_timeout <= 0.0:
+		found.append("[build] export_timeout 要大於 0 秒")
 	if device_timeout <= 0.0:
 		found.append("[device_test] timeout 要大於 0 秒")
 	return found
@@ -144,6 +150,11 @@ func select(requested: PackedStringArray, no_mobile: bool, if_configured: bool) 
 			continue
 		found.append(target)
 	return found
+
+
+## CI 要的設定（寫進 $GITHUB_OUTPUT，YAML 不自己讀 build.cfg）：android（targets 有沒有 android）、android_sdk_packages（空白分隔）。
+func ci_outputs() -> Dictionary:
+	return {"android": targets.has("android"), "android_sdk_packages": " ".join(android_sdk_packages)}
 
 
 ## 匯出要排除的固定樣式（設定的 exclude 加上 build_kit 自己的工具）。

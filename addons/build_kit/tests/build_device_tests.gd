@@ -3,8 +3,17 @@
 extends "res://addons/build_kit/tests/build_kit_test_base.gd"
 
 
+## capture_kit README「畫面快照的格式」的範例，前面加上 logcat 的前綴（契約：用「包含」找）
+const SNAPSHOT: String = """12-01 10:00:00.000  4321  4350 I godot   : UI-SNAPSHOT: Title 1080×2400
+12-01 10:00:00.001  4321  4350 I godot   : StartButton  "開始"  [312,880 96×48]  disabled=false
+12-01 10:00:00.002  4321  4350 I godot   : score: 3
+12-01 10:00:00.003  4321  4350 I godot   : UI-SNAPSHOT-END 1
+"""
+
+
 func _run() -> void:
 	_test_device()
+	_test_tap_node()
 	_test_runner()
 
 
@@ -20,9 +29,9 @@ func _test_device() -> void:
 	_check(BuildDevice.step_problems(bad).size() == bad.size(),
 		"參數錯（wait 沒秒數、0 秒、不是數字、座標超出 0–1、swipe 少座標、不收參數的步驟帶參數、0 毫秒、wait_log 少秒數或文字）每個都指出來")
 	_check(not BuildDevice.step_problems(PackedStringArray()).is_empty(), "步驟是空的 → 問題")
-	var config: BuildConfig = _config({"steps": "PackedStringArray(\"launch\", \"jump\")", "launch_args": "PackedStringArray(\"--a b\")"})
+	var config: BuildConfig = _config({"steps": "PackedStringArray(\"launch\", \"jump\", \"tap_node:\")", "launch_args": "PackedStringArray(\"--a b\")"})
 	all = "\n".join(config.problems())
-	_check(all.contains("「jump」") and all.contains("launch_args"), "build.cfg 的 [device_test]：錯的步驟名稱、有空白的啟動參數 → 設定問題（-Check 就擋下、不會建完才發現）")
+	_check(all.contains("「jump」") and all.contains("「tap_node:」") and all.contains("launch_args"), "build.cfg 的 [device_test]：錯的步驟名稱、tap_node 沒有名稱、有空白的啟動參數 → 設定問題（-Check 就擋下、不會建完才發現）")
 	config = _config()
 	_check(config.device_steps == BuildDevice.DEFAULT_STEPS and config.device_timeout == 60.0 and config.device_launch_args.is_empty(),
 		"樣板的 [device_test]：launch、wait:5，等 60 秒")
@@ -138,6 +147,49 @@ emulator-5554	device
 	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"home\")"}).device_test(apk)
 	_check(result.ok and adb.count("shell input keyevent") == 2 and adb.count("daemon start-server") == 2,
 		"步驟中途 adb server 被重啟（device offline）→ 用 start_daemon 帶起 server、等裝置回來、重跑那個指令")
+
+
+func _test_tap_node() -> void:
+	print("[BuildDevice tap_node]")
+	var nodes: Array[Dictionary] = BuildDevice.snapshot_nodes(SNAPSHOT)
+	_check(nodes.size() == 1 and nodes[0].name == "StartButton" and nodes[0].rect == Rect2i(312, 880, 96, 48) and nodes[0].disabled == false,
+		"畫面快照的格式（capture_kit 0.2.x 的契約，樣本照它 README 的範例、帶 logcat 前綴）→ 名稱、像素矩形、disabled；遊戲狀態行略過：%s" % [nodes])
+	var later: String = SNAPSHOT + "UI-SNAPSHOT: Game 1080×2400\nPause  \"暫停 \\\"II\\\"\"  [0,0 100×50]  disabled=true\nUI-SNAPSHOT-END 1\nUI-SNAPSHOT: Game 1080×2400\nHalf  \"\"  [1,1 2×2]  disabled=false\n"
+	nodes = BuildDevice.snapshot_nodes(later)
+	_check(nodes.size() == 1 and nodes[0].name == "Pause" and nodes[0].disabled == true,
+		"取最後一份印完的（印到一半的不算）；文字有跳脫的引號也認得：%s" % [nodes])
+	_check(BuildDevice.snapshot_nodes("8 / 8 通過\n").is_empty(), "log 裡沒有快照 → 空的")
+
+	_check(BuildDevice.step_problems(PackedStringArray(["tap_node:StartButton", "tap_node:@Button@15"])).is_empty(), "tap_node:<名稱> 認得")
+	var bad: PackedStringArray = PackedStringArray(["tap_node", "tap_node:", "tap_node:  ", "tap_node:Start Button"])
+	_check(BuildDevice.step_problems(bad).size() == bad.size(), "tap_node 沒有名稱、名稱有空白（快照裡的名稱沒有空白）→ -Check 擋下")
+
+	var adb := FakeProcess.new(["", SNAPSHOT, SNAPSHOT + "8 / 8 通過"])
+	var result: BuildPipeline.Result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"tap_node:StartButton\")"}).device_test(_apk())
+	_check(result.ok and adb.count("shell input tap 360 904") == 1, "tap_node：從 launch 之後的最後一份快照找到節點 → 點矩形中心的像素（312+96/2, 880+48/2）：%s" % [adb.calls])
+	adb = FakeProcess.new(["", SNAPSHOT])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"tap_node:Quit\")"}).device_test(_apk())
+	var all: String = "\n".join(result.lines)
+	_check(not result.ok and all.contains("「tap_node:Quit」") and all.contains("Quit") and all.contains("StartButton") and adb.count("shell input tap") == 0,
+		"找不到節點 → 那一步失敗，說明快照裡有哪些節點，不點")
+	adb = FakeProcess.new([SNAPSHOT, SNAPSHOT])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"tap_node:StartButton\")"}).device_test(_apk())
+	all = "\n".join(result.lines)
+	_check(not result.ok and all.contains("CapSnapshot") and all.contains("debug") and adb.count("shell input tap") == 0,
+		"launch 之後還沒有快照（舊的那份不算）→ 失敗並說明：要掛 CapSnapshot autoload、用 debug 建置、啟動後先點一下")
+	adb = FakeProcess.new(["", SNAPSHOT.replace("disabled=false", "disabled=true")])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"tap_node:StartButton\")"}).device_test(_apk())
+	_check(not result.ok and "\n".join(result.lines).contains("disabled") and adb.count("shell input tap") == 0, "節點是 disabled → 失敗（點了也沒反應），不點")
+	var twice: String = SNAPSHOT + SNAPSHOT.replace("UI-SNAPSHOT-END 1", "StartButton  \"開始\"  [0,0 10×10]  disabled=false\nUI-SNAPSHOT-END 2")
+	adb = FakeProcess.new(["", twice])
+	result = _device_pipeline(adb, {"steps": "PackedStringArray(\"launch\", \"tap_node:StartButton\")"}).device_test(_apk())
+	_check(not result.ok and "\n".join(result.lines).contains("2 個") and adb.count("shell input tap") == 0, "同名的節點有好幾個 → 失敗，要取唯一的名稱")
+
+
+func _apk() -> String:
+	var apk: String = _dir.path_join("Demo-android.apk")
+	_write(apk, "apk")
+	return apk
 
 
 ## 真的 BuildProcess（不是 FakeProcess）：在子行程（fixture/runner_probe.gd）裡跑，這裡自己有逾時保護——BuildProcess 卡住時砍掉子行程、判失敗。

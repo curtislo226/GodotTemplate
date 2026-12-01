@@ -67,12 +67,27 @@ func _test_config() -> void:
 	for version: String in ["4.8-stable", "4.8.1-rc2", "4.9-beta3"]:
 		_check(_config({"godot_version": "\"%s\"" % version}).problems().is_empty(), "接受 godot_version %s" % version)
 	var template: String = FileAccess.get_file_as_string(_dir.path_join("build.cfg"))
-	_write(_dir.path_join("build.cfg"), template.replace("[build]\n", "[build]\n\ntest_timeout=45\n"))
+	_write(_dir.path_join("build.cfg"), template.replace("[build]\n", "[build]\n\ntest_timeout=45\nexport_timeout=90\n"))
 	var timed: BuildConfig = BuildConfig.load_from(_dir.path_join("build.cfg"))
 	timed.test_timeout = 0.0
 	_check(config.test_timeout == BuildConfig.DEFAULT_TEST_TIMEOUT and BuildConfig.load_from(_dir.path_join("build.cfg")).test_timeout == 45.0
 		and "\n".join(timed.problems()).contains("test_timeout"),
 		"[build] test_timeout：沒寫是預設值、可以在 build.cfg 改、0 秒是設定問題")
+	timed = BuildConfig.load_from(_dir.path_join("build.cfg"))
+	var export_timeout: float = timed.export_timeout
+	timed.export_timeout = 0.0
+	_check(config.export_timeout == 1800.0 and export_timeout == 90.0 and "\n".join(timed.problems()).contains("export_timeout"),
+		"[build] export_timeout：沒寫是 1800 秒、可以在 build.cfg 改、0 秒是設定問題")
+	_config()
+	var multiline: String = FileAccess.get_file_as_string(_dir.path_join("build.cfg"))
+	multiline = multiline.replace("targets=PackedStringArray(\"web\", \"windows\")", "; targets=PackedStringArray(\"web\")\ntargets=PackedStringArray(\n\t\"web\",\n\t\"android\"\n)")
+	multiline = RegEx.create_from_string("(?m)^sdk_packages=.*$").sub(multiline, "")
+	_write(_dir.path_join("build.cfg"), multiline)
+	var ci: Dictionary = BuildConfig.load_from(_dir.path_join("build.cfg")).ci_outputs()
+	_check(ci.get("android") == true and ci.get("android_sdk_packages") == " ".join(BuildConfig.new().android_sdk_packages),
+		"CI 讀的設定：targets 分好幾行寫也認得 android；沒寫 sdk_packages 時用 BuildConfig 的預設值（唯一一份）：%s" % ci)
+	_check(_config({"targets": "PackedStringArray(\"web\")\n; targets=PackedStringArray(\"android\")"}).ci_outputs().get("android") == false,
+		"CI 讀的設定：註解掉的 android 不算")
 	_config()
 	var with_env: String = FileAccess.get_file_as_string(_dir.path_join("build.cfg")).replace("[test_env]\n", "[test_env]\n\nLANG_CODE=\"en\"\n")
 	_write(_dir.path_join("build.cfg"), with_env)

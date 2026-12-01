@@ -4,7 +4,7 @@
 ##   --target=web|windows|macos|android|ios|all   只建某個平台（預設 build.cfg 的 targets，略過這台機器建不了的；ios 只能在 Mac 上）
 ##   --skip-tests               不跑測試
 ##   --tests-only               只跑測試（CI 的測試步驟）
-##   --check                    只檢查 build.cfg、export_presets.cfg、Godot 版本（有 android 時也檢查工具鏈；加 --debug 檢查 debug keystore）
+##   --check                    只檢查 build.cfg、export_presets.cfg、Godot 版本、packages.cfg 的套件雜湊（--tests-only、建置也會驗套件雜湊）（有 android 時也檢查工具鏈；加 --debug 檢查 debug keystore）
 ##   --debug                    匯出 debug 版（輸出資料夾加 -debug；Android 用 debug keystore）
 ##   --no-mobile                不建手機目標（CI 的桌面建置；手機目標有自己的 job）
 ##   --if-configured            只建 build.cfg 有列的（CI 每次 push 的 Web 檢查）

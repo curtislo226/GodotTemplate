@@ -13,11 +13,12 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildToolchain` | 手機目標的工具鏈介面：`available_here()`、`problems(debug)`、`export_file()`、`expected_outputs()`、`artifact_extension()`、`failure_hint()`。`BuildPipeline.toolchains`（平台 → 工具鏈）只透過它使用 |
 | `BuildAndroid` | 這台機器能不能建 APK：android 匯出模板、Android SDK、JDK（17 以上）、debug keystore／release keystore 環境變數；缺什麼就說什麼與 SOP 段落。讀 Godot 的 editor settings（沒有那一項時用 `ANDROID_HOME`、`JAVA_HOME`，和 Godot 一樣） |
 | `BuildIos` | 只在 macOS 上能建（其他系統明確拒絕、指向交接文件）：iOS 匯出模板、Xcode；`xcodebuild_args()` 組建到 iPhone 的參數 |
-| `BuildDevice` | 本機 Android 裝置測試：選裝置（`adb devices`）、`adb install -r`、照 `build.cfg` 的 `[device_test] steps` 操作 App（`launch`、`wait`、`wait_log`、`force_stop`、`home`、`clear_data`、`tap`、`swipe`）、讀 logcat（tag `godot`）用 `BuildTestVerdict` 判定。adb 呼叫都經過 `BuildProcess`（測試換成假的） |
-| `BuildProcess` | 執行子程序：`run(程式, 參數, 逾時)` → `Outcome`（`code`、`text`、`timed_out`）；逾時就砍掉、stdout／stderr 輪流讀、UTF-8 解（Windows 中文不亂碼）。`start_daemon()` 帶起常駐程序（adb server）不讓 console 版 Godot 等它；`sleep()`、`now()` 是時鐘。建置前的測試、裝置測試的 adb、GodotToolBox 的測試總管都走它；`BuildPipeline.runner` 換成假的就能測（匯出還用 `OS.execute`）（ADR-0008） |
+| `BuildDevice` | 本機 Android 裝置測試：選裝置（`adb devices`）、`adb install -r`、照 `build.cfg` 的 `[device_test] steps` 操作 App（`launch`、`wait`、`wait_log`、`force_stop`、`home`、`clear_data`、`tap`、`tap_node`、`swipe`）、讀 logcat（tag `godot`）用 `BuildTestVerdict` 判定。adb 呼叫都經過 `BuildProcess`（測試換成假的） |
+| `BuildProcess` | 執行子程序：`run(程式, 參數, 逾時)` → `Outcome`（`code`、`text`、`timed_out`）；逾時就砍掉、stdout／stderr 輪流讀、UTF-8 解（Windows 中文不亂碼）。`start_daemon()` 帶起常駐程序（adb server）不讓 console 版 Godot 等它；`sleep()`、`now()` 是時鐘。建置前的測試、匯出、裝置測試的 adb、GodotToolBox 的測試總管都走它；`BuildPipeline.runner` 換成假的就能測整條建置（假匯出在暫存資料夾產生檔案）（ADR-0008） |
 | `BuildPackager` | zip、`append_to_copy()`（複製 Godot 的 macOS zip 再補檔，保留執行權限）、清掉舊建置 |
-| `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`）；`artifact_file()` 產物命名；`runner`（`BuildProcess`）跑測試與 adb |
+| `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`；`github_output()` 是 `$GITHUB_OUTPUT` 的格式）；`artifact_file()` 產物命名；`runner`（`BuildProcess`）跑測試、匯出與 adb。CI 要的判斷（要不要建 android、SDK 套件、itch 推什麼）都在 `outputs`，YAML 只讀 |
 | `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
+| `BuildPackages` | 專案根目錄的套件清單 `packages.cfg`（每個 GodotToolBox 套件的版本、來源 commit、部分複本的檔案、`sha256`）：讀寫、`content_hash()`（忽略 `.uid`、`.import`、CRLF／LF）、`problems()`（套件在專案裡被改過、資料夾或檔案不見）。`-Check`、`-TestsOnly`、建置前都驗證；GodotToolBox 的複本檢查與 `--update` 也用它算雜湊（GodotToolBox 的 docs/adr/0005） |
 | `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore` |
 | `tools/build.gd`、`tools/install.gd` | 命令列入口（`build.ps1`、`build.sh`（Mac）與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
 
@@ -50,7 +51,7 @@ godot --headless --path . -s res://addons/build_kit/tools/install.gd
 ./build.ps1                     測試 → 匯出所有平台 → build/<版本>/
 ./build.ps1 -Target web         只建 Web（也可以 windows、macos、android）
 ./build.ps1 -SkipTests          不跑測試
-./build.ps1 -Check              只檢查設定
+./build.ps1 -Check              只檢查設定（含 packages.cfg 的套件雜湊）
 ./build.ps1 -TestsOnly          只跑測試
 ./build.ps1 -DebugBuild         debug 版（輸出資料夾加 -debug；Android 用 debug keystore）
 ./build.ps1 -Target android -DebugBuild -DeviceTest              建好 APK → 裝到開著的模擬器／手機 → 跑 → 判定（見「本機裝置測試」）
@@ -78,6 +79,27 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
 每次（含 `-Check`、`-TestsOnly`）都先 `--import` 一次再建置（已匯入的專案約 3–5 秒），pull 到新的 `class_name` 或素材不用手動匯入；理由見 [ADR-0006](docs/adr/0006-import-before-every-build.md)。
 
 本機 `build/` 只保留最近 `keep_builds` 次（預設 5）；只算 build_kit 建出來的資料夾（有 `build_info.json` 的），舊流程的輸出或自己放的東西不會被刪。
+
+## 套件清單（packages.cfg）
+
+專案根目錄的 `packages.cfg` 記錄 `addons/` 底下哪些是 GodotToolBox 的套件（ConfigFile，一個套件一段）：
+
+```ini
+[build_kit]
+version="0.7.0"                 ; 套件 README「版本紀錄」的第一行
+commit="<GodotToolBox 的 commit>"  ; 從哪個 commit 複製；不知道時是空的
+sha256="<內容雜湊>"
+
+[fx_util]
+version="0.1.0"
+commit="…"
+files=PackedStringArray("CONFETTI.md", "examples/fx_confetti.gd")   ; 部分複本才有：只複製了這些
+sha256="…"
+```
+
+- **`-Check`、`-TestsOnly`（CI 每次 push 都跑）、建置前**都驗證每個套件的內容和 `sha256` 相同；不同就失敗，指出哪個套件，說明「套件要在 GodotToolBox 改」。沒有 `packages.cfg` 時不檢查。
+- 雜湊：每個檔案「相對路徑\n內容（CRLF 換成 LF）的 SHA-256\n」依路徑排序串起來再算一次 SHA-256；`.uid`、`.import` 的本體檔在就不算（GodotToolBox 的 docs/adr/0005）。整包的套件算資料夾裡所有檔案（有複製 `tests/` 就含 `tests/`），部分複本只算 `files`（部分複本自己的 `README.md` 不列，可以自由改）。
+- **不要手改**：由 GodotToolBox 的 `tools/check_package_copies.gd` 產生（`--write-manifest=<專案>`）與更新（`--update=<專案>:<套件>`，刪掉舊的再複製、改寫 `packages.cfg`、印出跳過版本的遷移步驟），見 GodotToolBox `tools/README.md`。
 
 ## Android（手機目標）
 
@@ -130,13 +152,27 @@ timeout=120
 | `home` | `input keyevent KEYCODE_HOME`（切到背景） |
 | `clear_data` | `pm clear <package>`（等於第一次安裝；`install -r` 會保留資料，要驗「第一次啟動」就先放這步） |
 | `tap:<x>,<y>` | `input tap`；座標是**螢幕的比例**（0–1，以目前方向的 `dumpsys window displays` 的 `cur=寬x高` 換算），不綁定解析度 |
+| `tap_node:<名稱>` | `input tap` 節點矩形的中心：從上一次 `launch` 之後 logcat 裡**最後一份印完的畫面快照**找這個名稱的節點（見下面「用節點名稱點」） |
 | `swipe:<x1>,<y1>,<x2>,<y2>[,<毫秒>]` | `input swipe`（預設 300 毫秒） |
 
-- 沒有 `[device_test]` 時：`launch`、`wait:5`、等 60 秒。步驟名稱或參數錯（`reboot`、`wait:0`、座標超出 0–1）是設定問題：`-Check` 就擋下，不會建完才發現。
+- 沒有 `[device_test]` 時：`launch`、`wait:5`、等 60 秒。步驟名稱或參數錯（`reboot`、`wait:0`、座標超出 0–1、`tap_node:` 沒有名稱或名稱有空白）是設定問題：`-Check` 就擋下，不會建完才發現。
 - **App 要自己在 log 印測試數量**（`N / M 通過`），build_kit 只執行步驟與判定。要哪些操作（重開驗存檔、Home 驗暫停恢復、點擊）由專案決定。
 - **啟動參數不走 intent**：Godot 4.8-dev6 的 Android 模板不收 `am start --esa command_line_params`（logcat 是 `Launch intent … with parameters []`），所以改寫檔案；`run-as` 只能用在 debug 建置（debuggable），release APK 的裝置測試不要用 `launch_args`。
 - adb 的輸出用 `OS.execute_with_pipe` 讀原始位元組再當 UTF-8 解（`OS.execute` 在 Windows 會把中文變亂碼）。
 - 模擬器同時給別的 Agent／專案用時，會搶前景：跑之前先看 `adb shell dumpsys activity activities | grep topResumedActivity`。
+### 用節點名稱點（`tap_node`）
+
+版面換了也不用改座標：App 用 capture_kit 的**畫面快照**把畫面上的按鈕印到 logcat，`tap_node:<名稱>` 照最後一份去點。
+
+```
+steps=PackedStringArray("clear_data", "launch", "wait_log:通過,120", "tap:0.5,0.05", "wait:1", "tap_node:StartButton", "wait:1", "tap_node:Confirm")
+```
+
+- **App 這邊**：debug 建置、掛 capture_kit 的 `CapSnapshot` autoload（capture_kit README「畫面快照」；`build.cfg` 的 `exclude` 要留下 `addons/capture_kit/snapshot/`）。build_kit 不依賴 capture_kit：格式由 build_kit 自己解析（`BuildDevice.snapshot_nodes()`），對應 **capture_kit 0.2.x** 的「畫面快照的格式」；capture_kit 改格式（升 minor）時 `build_device_tests.gd` 裡照它 README 範例寫的樣本要跟著改，build_kit 也要升版。
+- 名稱是快照裡的名稱（Node 的 `name`，空白換成 `_`）；自動產生的名字（`@Button@15`）不穩定，在場景裡取名。
+- 只看**上一次 `launch` 之後**印的快照（`force_stop` 後重開時，舊的那份座標可能已經不對）；沒有 `launch` 時看整段測試。快照是點擊放開、換場景後 2 幀才印：**連續兩個 `tap_node` 中間放 `wait:1`**，否則第二步看到的還是前一個畫面。
+- 那一步失敗（不點）的情況：還沒有快照（App 沒掛 autoload、release 建置、或剛啟動還沒印——GodotToolBox#71 修好之前，capture_kit 啟動後的第一個場景不會自動印，要先 `tap` 一下空白處再 `wait:1`）、快照裡沒有這個名稱（訊息列出有哪些）、同名的有好幾個、節點是 `disabled`。
+- 快照的像素是**視窗像素**；`screen/immersive_mode=true`（全螢幕）時就是螢幕像素，直接用 `input tap`；畫面被 stretch、有黑邊時快照已換算。不是全螢幕（狀態列、瀏海讓視窗不從左上角開始）時會偏一段，build_kit 不補償。
 - adb server 被重啟（例如別的工具用了不同版本的 adb）時裝置會短暫 `offline`：選裝置時會等最多 30 秒；建置期間被重啟就在選裝置那步等。還是失敗就 `adb wait-for-device` 後再跑一次。
 
 ## macOS（桌面平台）
@@ -229,6 +265,8 @@ git tag 是唯一來源（`v0.4.2`）：
      - `ANDROID_KEYSTORE_PASSWORD`：密碼
   3. 本機 release 建置用同一組值設環境變數 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`／`_USER`／`_PASSWORD`。
 - 換 Godot 版本時，`[android] sdk_packages` 跟著 Godot 要求的版本改（本機建置前的檢查與 CI 的安裝都讀它）。
+- **CI 不自己解析 `build.cfg`**（ADR-0002）：test job 跑 `build.gd -- --tests-only` 時寫出 `android`（`targets` 有沒有 android，換行、註解都照 Godot 的 ConfigFile 讀）與 `android_sdk_packages`（空白分隔；沒寫時用 `BuildConfig` 的預設值，YAML 沒有第二份）；Android job 讀 `needs.test.outputs`，`targets` 沒有 android 時整個 job 顯示 skipped。
+- 唯一的例外是 `setup-godot` 讀 `godot_version`：那時還沒有 Godot 可以跑 build.gd。
 - 專案需要額外的 CI 步驟（例如 ElementPath 的整局試玩）：在自己的 workflow 另外加 job，不要改 `build_kit.yml`（重新安裝會蓋掉）。
 
 ## 上傳 itch.io
@@ -243,6 +281,8 @@ git tag 是唯一來源（`v0.4.2`）：
 4. `build.cfg` 的 `[itch] target="<itch 帳號>/<遊戲網址名稱>"`；channel 預設 `html5`、`windows`、`mac`（macOS），某個平台不想上傳就把它的 channel 留空（例如 `windows=""`）。
 5. 推 `v*` tag，或 Actions → Build → Run workflow 勾「Also upload to itch.io」。
 
+推什麼由 `build.gd` 決定，寫在 build job 的 `itch_pushes`（一行一個「路徑<Tab>user/game:channel」）：Web、Windows 推匯出的資料夾，macOS 推打包好的 `<name>-<版本>-macos.zip`（保留執行權限）；channel 留空的平台、手機目標（android、ios）不推。
+
 沒設 secret 時 CI 只會出警告、不會失敗。Steam 維持手動上傳。
 
 ## 規則與限制
@@ -253,11 +293,11 @@ git tag 是唯一來源（`v0.4.2`）：
 - `build.ps1` 只能有 ASCII（Windows PowerShell 5.1 用系統字碼頁讀）。
 - 建置時會暫時改 `export_presets.cfg`（先備份到 `build/.export_presets.backup`）、寫 `addons/build_kit/build_info.gen.tres`，結束時還原／刪除。中途被強制結束（Ctrl+C、當掉）時，**下一次 check／test／build 一開始會自動還原並提示**。
 - 測試需要環境變數（例如 ElementPath 的 `EP_TEST_LANGUAGE`）：寫在 `build.cfg` 的 `[test_env]`。
-- 建置前的測試最多跑 `[build] test_timeout` 秒（沒寫是 600），超過就砍掉、判「逾時」、建置失敗。測試比較久的專案在 `build.cfg` 的 `[build]` 加 `test_timeout=<秒>`。
+- 建置前的測試最多跑 `[build] test_timeout` 秒（沒寫是 600），超過就砍掉、判「逾時」、建置失敗。測試比較久的專案在 `build.cfg` 的 `[build]` 加 `test_timeout=<秒>`。匯出每個平台最多 `[build] export_timeout` 秒（沒寫是 1800），超過也砍掉、判失敗。
 - **結束代碼 0 不代表通過**：`test()` 用 `BuildTestVerdict` 判定，測試輸出裡**一定要有測試數量**（GUT 會自己印；自己寫的測試最後印「N / M 通過」），否則判失敗。輸出裡有 `SCRIPT ERROR`、`Parse Error`、`Failed to load script` 也判失敗。GUT 的 Risky／Pending 不算失敗（和 GUT 一樣）。理由見 [ADR-0001](docs/adr/0001-exit-code-is-not-a-pass.md)。
 - 需要「測試輸出檢查」這類專案專屬的把關：寫成專案自己的 GDScript 測試入口（像 GodotToolBox 的 `tools/run_all_tests.gd`），`test_args` 指向它。
 - 只支援 GDScript 專案（沒有 .NET 匯出）。
-- 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調。單次 adb 呼叫最多 120 秒（`BuildDevice.CALL_TIMEOUT`），超過就砍掉程序、那一步失敗並指向 SOP；整體等 logcat 結果的時間是 `[device_test] timeout`。
+- 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調，或改用 `tap_node`（要 capture_kit 的畫面快照，見「用節點名稱點」）。單次 adb 呼叫最多 120 秒（`BuildDevice.CALL_TIMEOUT`），超過就砍掉程序、那一步失敗並指向 SOP；整體等 logcat 結果的時間是 `[device_test] timeout`。
 - Android 只支援預建模板：Gradle build、Android plugin、自訂 AndroidManifest 不支援（preset 開了 Gradle build 會被擋）。
 
 ## 測試與 Demo
@@ -268,7 +308,7 @@ godot --headless --path . -s res://addons/build_kit/tests/build_pipeline_tests.g
 godot --path . -- --demo=build_kit
 ```
 
-測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、BuildProcess）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
+測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_packages_tests.gd`（BuildPackages、建置前的套件清單檢查）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、BuildProcess）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
 
 Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、排除清單），不會真的匯出。
 
@@ -303,6 +343,11 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.7.0 → 0.7.1**（`tap_node`）：整個 `addons/build_kit/` 換掉。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動；要用 `tap_node` 時 App 先掛 capture_kit 0.2.x 的 `CapSnapshot` autoload（capture_kit README「遷移 0.1.0 → 0.2.0」），再把 `[device_test] steps` 裡的 `tap:<x>,<y>` 換成 `tap_node:<名稱>`。
+- **0.6.2 → 0.7.0**（套件清單 `packages.cfg`）：整個 `addons/build_kit/` 換掉（多了 `build_packages.gd`），之後 `--headless --path . --import`。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動。
+  沒有 `packages.cfg` 時行為不變；要讓 `-Check` 與 CI 擋「在遊戲裡改了套件」：在 GodotToolBox 跑 `tools/check_package_copies.gd -- --write-manifest=<專案>`（部分複本加 `--partial=<套件>`；先加 `--dry-run` 看內容），把產生的 `packages.cfg` commit 進專案。之後更新套件改用 `--update=<專案>:<套件>`。
+- **0.6.1 → 0.6.2**（CI 改讀 build.gd 的輸出）：整個 `addons/build_kit/` 換掉，**`templates/ci.yml` 一定要覆蓋 `.github/workflows/build_kit.yml`**（新的 build.gd 不再輸出 `itch_target`、`itch_<平台>`，舊的 workflow 會讀不到而不上傳 itch；改成讀 `itch_pushes`）。`build.cfg`、`build.ps1`、`build.sh` 不用動。專案自己的 workflow 讀了 `itch_target`／`itch_<平台>` 的改讀 `itch_pushes`。
+- **0.6.0 → 0.6.1**（匯出也有逾時）：先**刪掉整個舊的 `addons/build_kit/`** 再複製，之後 `--headless --path . --import`。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動（匯出逾時預設 1800 秒；匯出特別久的專案在 `[build]` 加 `export_timeout=<秒>`）。專案的測試若呼叫 `BuildPipeline._print_tail()`，參數改成一個 String。升級後跑一次 `./build.ps1`，產物應該和之前一樣。
 - **0.5.6 → 0.6.0**（加 macos 桌面平台）：整個 `addons/build_kit/` 換掉，`templates/build.ps1` 覆蓋根目錄的 `build.ps1`（`-Target` 多了 `macos`），`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`（itch 多推 `mac` channel）。不加 macos 的專案 `build.cfg` 不用改，輸出完全不變。
   要加 macOS：照上面「macOS（桌面平台）」新增 preset，`build.cfg` 的 `targets` 加 `"macos"`、`[presets] macos="macOS"`、`[itch] macos="mac"`（不想上傳就留空）。**preset 還沒做好就不要先加進 `targets`**。
 
@@ -326,6 +371,10 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ## 版本紀錄
 
+- 0.7.1：`[device_test] steps` 的 `tap_node:<名稱>`（GodotToolBox#67）：從上一次 `launch` 之後 logcat 最後一份畫面快照（capture_kit 0.2.x 的格式，build_kit 自己解析：`BuildDevice.snapshot_nodes()`）找節點、點矩形中心；沒有快照、找不到、同名、disabled 時那一步失敗並說明；`-Check` 擋下沒有名稱、名稱有空白。測試 200 → 210 項。
+- 0.7.0：套件清單 `packages.cfg`（GodotToolBox#60）：`BuildPackages` 讀寫清單、算套件的內容雜湊（SHA-256，忽略 `.uid`、`.import`、CRLF／LF；部分複本只算列出的檔案）；`-Check`、`-TestsOnly`、建置前驗證 `addons/` 的套件沒在專案裡被改過，不同時失敗並指出套件。GodotToolBox 的複本檢查與 `--update` 共用同一份雜湊。新增 GodotToolBox 的 docs/adr/0005。測試 181 → 200 項。
+- 0.6.2：CI 不自己解析 `build.cfg`（GodotToolBox#58）：要不要建 android、要裝的 SDK 套件由 `build.gd` 寫進 `$GITHUB_OUTPUT`（`android`、`android_sdk_packages`，`BuildConfig.ci_outputs()`），`targets` 分行寫、註解掉的都判斷正確，SDK 預設值只剩 `BuildConfig` 一份；itch 每個 channel 推什麼改成 `itch_pushes`（macOS 推 zip），取代 `itch_target`、`itch_<平台>`。`Result.github_output()` 支援多行的值。**各專案要同步 `.github/workflows/build_kit.yml`**（見「遷移」）。測試 176 → 181 項。
+- 0.6.1：匯出改走 `BuildProcess`（`BuildPipeline.runner`）（GodotToolBox#57）：每個平台最多 `[build] export_timeout` 秒（新欄位，預設 1800），超過就砍掉、說明是逾時（原本 `OS.execute` 會永遠等）；匯出失敗時印出的 Godot 輸出中文不再亂碼。測試用假的匯出跑完整條 `build()`：web、windows、macos、android、ios 的產物檔名、zip 內容、bundle、outputs 都有檢查。測試 164 → 176 項。
 - 0.6.0：桌面平台 `macos`（GodotToolBox#40）：匯出 universal、ad-hoc 簽章的 `.app`，產物 `<name>-<版本>-macos.zip`（複製 Godot 的 zip 再用 `BuildPackager.append_to_copy()` 補 bundle，保留執行權限）、itch channel 預設 `mac`、CI 和 Web／Windows 一起在 Linux 建。`BuildPresets` 檢查 macOS preset 是 universal、有開簽章、Bundle ID 不是預設值，並寫入 short_version／version。已在 Mac 上驗證：`lipo` 是 x86_64＋arm64、`codesign --verify --deep --strict` 通過（adhoc）、原生與 Rosetta 都能啟動。測試 155 → 163 項。
 - 0.5.6：執行子程序集中成 `BuildProcess`（原 `BuildDevice.Runner`：逾時、輪流讀兩條管線、UTF-8、`start_daemon`）（GodotToolBox#52）。建置前的遊戲測試改走它：超過 `[build] test_timeout`（新欄位，預設 600 秒）就砍掉、判逾時、建置失敗（原本用 `OS.execute` 會永遠等）；Windows 上測試輸出的中文不再是亂碼。`BuildPipeline.device_runner` 改成 `runner`，測試能換掉整個子程序執行（匯出不變，仍是 `OS.execute`）。GodotToolBox 的測試總管也改用它。新增 ADR-0008。
 - 0.5.5：裝置測試先用 `BuildDevice.Runner.start_daemon()` 帶起 adb server（Windows 用 WMI 啟動）——原本 server 沒在跑時由建置程序帶起來，Windows 的 console 版 Godot 會等它結束，裝置測試通過後建置程序永遠不結束（GodotToolBox#43）；新增 ADR-0007。

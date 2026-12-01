@@ -1,4 +1,4 @@
-## BuildPipeline（check、test、GITHUB_OUTPUT）與 BuildTestVerdict（測試輸出判定）的測試。
+## BuildPipeline（check、test、build、GITHUB_OUTPUT）與 BuildTestVerdict（測試輸出判定）的測試。
 ## 執行：godot --headless --path . -s res://addons/build_kit/tests/build_pipeline_tests.gd
 extends "res://addons/build_kit/tests/build_kit_test_base.gd"
 
@@ -6,6 +6,7 @@ extends "res://addons/build_kit/tests/build_kit_test_base.gd"
 func _run() -> void:
 	_test_verdict()
 	_test_pipeline()
+	_test_build()
 
 
 func _test_verdict() -> void:
@@ -95,5 +96,118 @@ godot 超過 42 秒沒有結束（逾時），已砍掉程序", true)])
 	_check(not result.ok and result.lines[-1].contains("逾時") and result.lines[-1].contains("test_timeout"),
 		"test：測試卡住超過逾時 → 失敗、說明是逾時：%s" % result.lines[-1])
 	var outputs := BuildPipeline.Result.new()
-	outputs.outputs = {"version": "0.4.2", "release": true, "web_dir": "/b/web", "itch_web": ""}
-	_check(outputs.github_output() == "version=0.4.2\nrelease=true\nweb_dir=/b/web\nitch_web=\n", "GITHUB_OUTPUT 的格式（ci.yml 依賴這些 key）")
+	outputs.outputs = {"version": "0.4.2", "release": true, "web_dir": "/b/web", "itch_pushes": ""}
+	_check(outputs.github_output() == "version=0.4.2\nrelease=true\nweb_dir=/b/web\nitch_pushes=\n", "GITHUB_OUTPUT 的格式（ci.yml 依賴這些 key）")
+	outputs.outputs = {"itch_pushes": "/b/web\tme/game:html5\n/b/m.zip\tme/game:mac", "dir": "/b"}
+	_check(outputs.github_output() == "itch_pushes<<BUILD_KIT_EOF\n/b/web\tme/game:html5\n/b/m.zip\tme/game:mac\nBUILD_KIT_EOF\ndir=/b\n",
+		"GITHUB_OUTPUT：多行的值用 <<分隔字串 的格式：%s" % outputs.github_output().c_escape())
+	pipeline_with_fake.runner = FakeProcess.new().reply("--headless", ["5 / 5 通過"])
+	result = pipeline_with_fake.test()
+	_check(result.outputs.get("android") == false and result.outputs.get("android_sdk_packages") == " ".join(config.android_sdk_packages),
+		"test：結果帶著 CI 要的設定（CI 的 test job 由它決定要不要建 android、裝哪些 SDK 套件）：%s" % result.outputs)
+
+
+## 假的 Godot 匯出：在 args 最後的路徑旁邊產生那個平台匯出會有的檔案。
+func _fake_export(args: PackedStringArray) -> BuildProcess.Outcome:
+	var target_path: String = args[args.size() - 1]
+	var dir: String = target_path.get_base_dir()
+	match target_path.get_extension():
+		"html":
+			for file: String in BuildPipeline.EXPECTED["web"]:
+				_write(dir.path_join(file), file)
+		"exe":
+			_write(target_path, "exe")
+			_write(target_path.get_basename() + ".pck", "pck")
+		"zip":
+			var packer := ZIPPacker.new()
+			packer.open(target_path)
+			packer.start_file("Demo.app/Contents/MacOS/Demo")
+			packer.write_file("mach-o".to_utf8_buffer())
+			packer.close_file()
+			packer.close()
+		"apk":
+			_write(target_path, "apk")
+		"ipa":
+			_write(dir.path_join("Demo.xcodeproj/project.pbxproj"), "pbxproj")
+			_write(dir.path_join("Demo/Demo-Info.plist"), "plist")
+	return BuildProcess.Outcome.new(0, "匯出 %s" % target_path.get_file())
+
+
+func _zip_files(zip_path: String) -> PackedStringArray:
+	var reader := ZIPReader.new()
+	if reader.open(zip_path) != OK:
+		return PackedStringArray()
+	var files: PackedStringArray = PackedStringArray(Array(reader.get_files()).filter(
+		func(file: String) -> bool: return not file.ends_with("/")))
+	reader.close()
+	files.sort()
+	return files
+
+
+## 一個可以建五個目標的專案（preset、ETC2/ASTC、bundle 檔）的 build.cfg。
+func _build_config() -> BuildConfig:
+	_write(_dir.path_join("export_presets.cfg"), PRESETS)
+	_write(_dir.path_join("project.godot"), PROJECT_GODOT)
+	_write(_dir.path_join("CHANGELOG.md"), "changes")
+	return _config({"targets": "PackedStringArray(\"web\", \"windows\", \"macos\", \"android\", \"ios\")",
+		"bundle": "PackedStringArray(\"CHANGELOG.md\")"})
+
+
+## 假的工具鏈（android 用 debug keystore、ios 在 Mac 上）與假的匯出。
+func _build_pipeline(fake: FakeProcess, config: BuildConfig = _build_config()) -> BuildPipeline:
+	var pipeline := BuildPipeline.new(config)
+	pipeline.toolchains = {"android": _android_machine(), "ios": _ios_machine("macOS")}
+	pipeline.runner = fake
+	return pipeline
+
+
+func _test_build() -> void:
+	print("[BuildPipeline.build]")
+	var fake := FakeProcess.new().reply("--headless --path", [_fake_export])
+	var config: BuildConfig = _build_config()
+	config.export_timeout = 1234.0
+	var pipeline: BuildPipeline = _build_pipeline(fake, config)
+	var result: BuildPipeline.Result = pipeline.build(PackedStringArray(), true, false)
+	var out: Dictionary = result.outputs
+	var version: String = String(out.get("version_file", ""))
+	var lines: String = "\n".join(result.lines)
+	_check(result.ok and fake.count("--headless --path") == 5, "build：五個目標都經過 runner 匯出：%s" % result.lines[-1])
+	_check(Array(fake.timeouts) == [1234.0, 1234.0, 1234.0, 1234.0, 1234.0] and fake.calls[0].contains("--export-debug Web "),
+		"build：匯出的逾時是 build.cfg 的 export_timeout、debug 用 --export-debug：%s %s" % [fake.timeouts, fake.calls])
+	_check(String(out.get("web_zip", "")).ends_with("Demo-%s-web.zip" % version)
+		and _zip_files(out["web_zip"]) == PackedStringArray(["index.html", "index.pck", "index.wasm"]),
+		"web：<name>-<版本>-web.zip，只有匯出的檔案（不放 bundle）：%s" % _zip_files(out.get("web_zip", "")))
+	_check(_zip_files(out.get("windows_zip", "")) == PackedStringArray(["CHANGELOG.md", "Demo.exe", "Demo.pck"]),
+		"windows：zip 有 exe、pck 與 bundle：%s" % _zip_files(out.get("windows_zip", "")))
+	_check(String(out.get("macos_zip", "")).ends_with("Demo-%s-macos.zip" % version)
+		and _zip_files(out["macos_zip"]) == PackedStringArray(["CHANGELOG.md", "Demo.app/Contents/MacOS/Demo"])
+		and String(out.get("macos_app_zip", "")).ends_with("macos/Demo.zip"),
+		"macos：複製 Godot 的 zip 再補 bundle：%s" % _zip_files(out.get("macos_zip", "")))
+	_check(String(out.get("android_apk", "")).ends_with("android/Demo-%s-android.apk" % version) and not out.has("android_zip"),
+		"android：產物是 APK 本身、不再壓縮：%s" % out.get("android_apk", ""))
+	_check(_zip_files(out.get("ios_zip", "")) == PackedStringArray(["Demo.xcodeproj/project.pbxproj", "Demo/Demo-Info.plist"]),
+		"ios：Xcode 專案壓成 zip：%s" % _zip_files(out.get("ios_zip", "")))
+	_check(out.get("itch_pushes") == "" and String(out.get("dir", "")).ends_with(version + "-debug")
+		and FileAccess.file_exists(String(out.get("dir", "")).path_join("build_info.json")),
+		"outputs：沒有 [itch] target 就不推 itch、輸出資料夾（debug 加 -debug）、build_info.json")
+	_check(FileAccess.get_file_as_string(_dir.path_join("export_presets.cfg")) == PRESETS
+		and not FileAccess.file_exists(BuildInfo.GENERATED_PATH), "build 之後還原 export_presets.cfg、刪掉建置資訊檔")
+
+	config = _build_config()
+	config.itch_target = "me/demo"
+	config.itch_channels["windows"] = ""
+	config.itch_channels["android"] = "android"
+	result = _build_pipeline(FakeProcess.new().reply("--headless --path", [_fake_export]), config).build(PackedStringArray(), true, false)
+	out = result.outputs
+	_check(out.get("itch_pushes") == "%s\tme/demo:html5\n%s\tme/demo:mac" % [out.get("web_dir"), out.get("macos_zip")],
+		"itch：每行「路徑<Tab>user/game:channel」，web 推資料夾、macos 推打包好的 zip、channel 空的不推、手機目標不推：%s" % String(out.get("itch_pushes", "")).c_escape())
+
+	fake = FakeProcess.new().reply("--headless --path", [[0, "第一行\n找不到匯出模板"]])
+	result = _build_pipeline(fake).build(PackedStringArray(["web"]), false, false)
+	lines = "\n".join(result.lines)
+	_check(not result.ok and lines.contains("少了 index.html") and result.lines.has("    找不到匯出模板"),
+		"匯出結束代碼 0 但檔案沒產生 → 失敗，說少了什麼、印出 Godot 的輸出（中文照原樣）：%s" % lines)
+	fake = FakeProcess.new().reply("--headless --path", [BuildProcess.Outcome.new(-1, "godot 超過 1800 秒沒有結束（逾時），已砍掉程序", true)])
+	result = _build_pipeline(fake).build(PackedStringArray(["windows"]), false, false)
+	_check(not result.ok and result.lines[-1].contains("export_timeout") and result.lines[-1].contains("1800"),
+		"匯出卡住超過逾時 → 失敗、說明是 export_timeout：%s" % result.lines[-1])

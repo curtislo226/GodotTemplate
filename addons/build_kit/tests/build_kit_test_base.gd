@@ -68,7 +68,7 @@ application/version="1"
 """
 const PROJECT_GODOT: String = "config_version=5\n\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n"
 
-## 假的子程序（adb、godot）：照指令前綴依序回傳寫好的輸出（字串、[結束代碼, 字串] 或 BuildProcess.Outcome，用完重複最後一個）、記錄呼叫、假的時鐘。
+## 假的子程序（adb、godot）：照指令前綴依序回傳寫好的輸出（字串、[結束代碼, 字串]、BuildProcess.Outcome，或收到參數後回傳其中一種的 Callable；用完重複最後一個）、記錄呼叫、假的時鐘。
 class FakeProcess extends BuildProcess:
 	var replies: Array = []
 	var calls: PackedStringArray = PackedStringArray()
@@ -97,6 +97,8 @@ class FakeProcess extends BuildProcess:
 			if command.begins_with(String(entry[0])):
 				var outputs: Array = entry[1]
 				var output: Variant = outputs[0] if outputs.size() == 1 else outputs.pop_front()
+				if output is Callable:
+					output = (output as Callable).call(args)
 				if output is BuildProcess.Outcome:
 					return output
 				return BuildProcess.Outcome.new(output[0], output[1]) if output is Array else BuildProcess.Outcome.new(0, output)
