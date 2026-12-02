@@ -11,6 +11,8 @@ func _run() -> void:
 	_test_file()
 	_test_problems()
 	_test_pipeline()
+	_test_changelog()
+	_test_upstream_versions()
 
 
 func _test_hash() -> void:
@@ -118,3 +120,89 @@ func _package(rel: String) -> String:
 	_write(dir.path_join("a.txt"), "x\n")
 	_write(dir.path_join("sub/b.gd"), "extends Node\n")
 	return dir
+
+
+const CHANGELOG: String = """# demo_kit 更新紀錄
+
+## [Unreleased]
+
+### 下游要做的事
+
+- 還沒發布的不算
+
+## [0.5.0] - 2026-12-01
+
+### Added
+
+- 新功能：1.0.0 不是版本
+
+## [0.4.1] - 2026-11-30
+
+### 下游要做的事
+
+- 改 build.cfg
+
+## [0.4.0] - 2026-11-20
+
+- 舊的
+"""
+
+
+func _test_changelog() -> void:
+	print("[BuildChangelog]")
+	_check(BuildChangelog.latest_version(CHANGELOG) == "0.5.0", "最新版本 = 第一個有版本號的標題（Unreleased 不算）")
+	_check(BuildChangelog.latest_version(CHANGELOG.replace("\n", "\r\n")) == "0.5.0", "CRLF 也讀得懂")
+	_check(BuildChangelog.latest_version("# x\n\n## [Unreleased]\n\n- 還沒發布\n") == "", "只有 Unreleased → 沒有版本號")
+	_check(BuildChangelog.latest_version("") == "", "空的 CHANGELOG → 沒有版本號")
+	var fenced: String = CHANGELOG.replace("- 新功能：1.0.0 不是版本", "```markdown\n## [9.0.0] - 範例\n### 下游要做的事\n```")
+	_check(BuildChangelog.latest_version(fenced.replace("## [Unreleased]", "## [Unreleased]\n\n```\n## [8.0.0]\n```")) == "0.5.0"
+		and not BuildChangelog.has_actions(fenced, "0.4.1", "0.5.0"), "``` 圍起來的範例不算版本、不算下游要做的事")
+	_check(BuildChangelog.has_actions(CHANGELOG, "0.4.0", "0.5.0"), "0.4.0 → 0.5.0 之間的 0.4.1 有「下游要做的事」")
+	_check(not BuildChangelog.has_actions(CHANGELOG, "0.4.1", "0.5.0"), "0.4.1 → 0.5.0：0.4.1 自己不算（已經升過），0.5.0 沒有")
+	_check(not BuildChangelog.has_actions(CHANGELOG, "0.5.0", "0.5.0"), "同一版 → 沒有要做的事（Unreleased 的不算）")
+	_check(BuildChangelog.compare_versions("0.4.1", "0.5.0") < 0 and BuildChangelog.compare_versions("0.10.0", "0.9.0") > 0
+		and BuildChangelog.compare_versions("0.5", "0.5.0") == 0, "版本號逐段比數字（0.10.0 > 0.9.0、0.5 = 0.5.0）")
+
+
+func _test_upstream_versions() -> void:
+	print("[-Check 的上游版本比對]")
+	var root: String = _dir.path_join("down")
+	var game: BuildConfig = _project_at(root.path_join("game"), "0.4.0")
+	var result: BuildPipeline.Result = BuildPipeline.new(game).check(PackedStringArray(["web"]))
+	_check(result.ok and _lines_with(result, "略過版本比對").size() == 1 and _lines_with(result, "→").is_empty(),
+		"旁邊沒有 ../GodotToolBox → 一行「略過版本比對」、照樣通過：%s" % result.lines)
+	_write(root.path_join("GodotToolBox/addons/demo_kit/CHANGELOG.md"), CHANGELOG)
+	result = BuildPipeline.new(game).check(PackedStringArray(["web"]))
+	var behind: PackedStringArray = _lines_with(result, "demo_kit 0.4.0 → 0.5.0")
+	_check(result.ok and behind.size() == 1 and behind[0].contains("有「下游要做的事」") and behind[0].contains("CHANGELOG.md"),
+		"落後、落後的版本裡有「下游要做的事」→ 一行提醒並註明、照樣通過：%s" % result.lines)
+	game = _project_at(root.path_join("game"), "0.4.1")
+	behind = _lines_with(BuildPipeline.new(game).check(PackedStringArray(["web"])), "demo_kit 0.4.1 → 0.5.0")
+	_check(behind.size() == 1 and not behind[0].contains("下游要做的事"), "落後、但之間沒有「下游要做的事」→ 提醒不註明：%s" % behind)
+	game = _project_at(root.path_join("game"), "0.5.0")
+	result = BuildPipeline.new(game).check(PackedStringArray(["web"]))
+	_check(result.ok and _lines_with(result, "→").is_empty() and _lines_with(result, "略過版本比對").is_empty(), "版本相同 → 沒有提醒：%s" % result.lines)
+	var upstream: BuildConfig = _project_at(root.path_join("GodotToolBox"), "0.1.0")
+	result = BuildPipeline.new(upstream).check(PackedStringArray(["web"]))
+	_check(result.ok and _lines_with(result, "→").is_empty() and _lines_with(result, "略過版本比對").is_empty(),
+		"在上游自己跑 -Check → 不比對版本：%s" % result.lines)
+	BuildPackager.remove_tree(root)
+
+
+## 在 dir 放一個用 demo_kit（版本 version）的假專案：build.cfg、export_presets.cfg、addons/demo_kit、packages.cfg。
+func _project_at(dir: String, version: String) -> BuildConfig:
+	var config: BuildConfig = _config()
+	_write(dir.path_join("build.cfg"), FileAccess.get_file_as_string(config.path))
+	_write(dir.path_join("export_presets.cfg"), PRESETS)
+	_write(dir.path_join("addons/demo_kit/a.txt"), "x\n")
+	var packages := BuildPackages.new(dir)
+	var entry := BuildPackages.Entry.new("demo_kit")
+	entry.version = version
+	entry.sha256 = BuildPackages.content_hash(packages.package_dir("demo_kit"))
+	packages.entries = {"demo_kit": entry}
+	packages.save()
+	return BuildConfig.load_from(dir.path_join("build.cfg"))
+
+
+func _lines_with(result: BuildPipeline.Result, text: String) -> PackedStringArray:
+	return PackedStringArray(Array(result.lines).filter(func(line: String) -> bool: return line.contains(text)))

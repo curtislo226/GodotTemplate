@@ -12,7 +12,7 @@ const LF: int = 10
 ## packages.cfg 的一段：一個套件。
 class Entry:
 	var name: String = ""
-	## 套件 README「版本紀錄」的第一個版本；沒有版本號 = ""
+	## 套件 CHANGELOG.md 最新已發布的版本；沒有版本號 = ""
 	var version: String = ""
 	## 從 GodotToolBox 的哪個 commit 複製；不知道 = ""
 	var commit: String = ""

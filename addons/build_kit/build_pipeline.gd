@@ -44,10 +44,12 @@ func _init(config: BuildConfig) -> void:
 	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
-## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈；沒指定 targets 時略過這台機器建不了的目標。
+## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈（沒指定 targets 時略過這台機器建不了的目標），並提醒比上游舊的套件（不影響結果）。
 func check(targets: PackedStringArray = PackedStringArray(), debug: bool = false) -> Result:
 	_begin()
 	_check_into(_resolve(targets), debug)
+	for line: String in BuildChangelog.upstream_reminders(_project):
+		_say(line)
 	if _result.ok:
 		_say("設定沒有問題")
 	return _result

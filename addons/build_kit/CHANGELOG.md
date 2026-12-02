@@ -1,0 +1,136 @@
+# build_kit 更新紀錄
+
+格式依 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-TW/1.1.0/)，版本號依 [SemVer 2.0](https://semver.org/lang/zh-TW/)；每個版本在 GodotToolBox 打 tag `build_kit-v<版本>`。
+需要下游配合的版本有「下游要做的事」（GodotToolBox 的 docs/adr/0006）；0.x 版什麼都可能變，升級前先讀它。
+
+## [Unreleased]
+
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- `-Check` 提醒套件比上游舊（GodotToolBox#117）：專案旁邊有 `../GodotToolBox` 時，`packages.cfg` 每個比上游 `CHANGELOG.md` 舊的套件印一行「上游有新版：<套件> <舊> → <新>」，落後的版本裡有「下游要做的事」就註明；旁邊沒有上游時印一行「略過版本比對」；不影響檢查結果。新增 `BuildChangelog`（CHANGELOG 的最新版本、「下游要做的事」、比版本號）。測試 210 → 224 項。
+- 升級步驟：套件 README「遷移」的 **0.7.1 → 0.8.0**。
+
+### Changed
+
+- 版本紀錄從 README 搬到 `CHANGELOG.md`（Keep a Changelog 格式）；`packages.cfg` 的 `version` 是 CHANGELOG 最新已發布的版本。
+
+## [0.7.1] - 2026-12-01
+
+- `[device_test] steps` 的 `tap_node:<名稱>`（GodotToolBox#67）：從上一次 `launch` 之後 logcat 最後一份畫面快照（capture_kit 0.2.x 的格式，build_kit 自己解析：`BuildDevice.snapshot_nodes()`）找節點、點矩形中心；沒有快照、找不到、同名、disabled 時那一步失敗並說明；`-Check` 擋下沒有名稱、名稱有空白。測試 200 → 210 項。
+- 升級步驟：套件 README「遷移」的 **0.7.0 → 0.7.1**。
+
+## [0.7.0] - 2026-12-01
+
+- 套件清單 `packages.cfg`（GodotToolBox#60）：`BuildPackages` 讀寫清單、算套件的內容雜湊（SHA-256，忽略 `.uid`、`.import`、CRLF／LF；部分複本只算列出的檔案）；`-Check`、`-TestsOnly`、建置前驗證 `addons/` 的套件沒在專案裡被改過，不同時失敗並指出套件。GodotToolBox 的複本檢查與 `--update` 共用同一份雜湊。新增 GodotToolBox 的 docs/adr/0005。測試 181 → 200 項。
+- 升級步驟：套件 README「遷移」的 **0.6.2 → 0.7.0**。
+
+## [0.6.2] - 2026-12-01
+
+- CI 不自己解析 `build.cfg`（GodotToolBox#58）：要不要建 android、要裝的 SDK 套件由 `build.gd` 寫進 `$GITHUB_OUTPUT`（`android`、`android_sdk_packages`，`BuildConfig.ci_outputs()`），`targets` 分行寫、註解掉的都判斷正確，SDK 預設值只剩 `BuildConfig` 一份；itch 每個 channel 推什麼改成 `itch_pushes`（macOS 推 zip），取代 `itch_target`、`itch_<平台>`。`Result.github_output()` 支援多行的值。**各專案要同步 `.github/workflows/build_kit.yml`**（見「遷移」）。測試 176 → 181 項。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.6.1 → 0.6.2** 做。
+
+## [0.6.1] - 2026-12-01
+
+- 匯出改走 `BuildProcess`（`BuildPipeline.runner`）（GodotToolBox#57）：每個平台最多 `[build] export_timeout` 秒（新欄位，預設 1800），超過就砍掉、說明是逾時（原本 `OS.execute` 會永遠等）；匯出失敗時印出的 Godot 輸出中文不再亂碼。測試用假的匯出跑完整條 `build()`：web、windows、macos、android、ios 的產物檔名、zip 內容、bundle、outputs 都有檢查。測試 164 → 176 項。
+- 升級步驟：套件 README「遷移」的 **0.6.0 → 0.6.1**。
+
+## [0.6.0] - 2026-11-30
+
+- 桌面平台 `macos`（GodotToolBox#40）：匯出 universal、ad-hoc 簽章的 `.app`，產物 `<name>-<版本>-macos.zip`（複製 Godot 的 zip 再用 `BuildPackager.append_to_copy()` 補 bundle，保留執行權限）、itch channel 預設 `mac`、CI 和 Web／Windows 一起在 Linux 建。`BuildPresets` 檢查 macOS preset 是 universal、有開簽章、Bundle ID 不是預設值，並寫入 short_version／version。已在 Mac 上驗證：`lipo` 是 x86_64＋arm64、`codesign --verify --deep --strict` 通過（adhoc）、原生與 Rosetta 都能啟動。測試 155 → 163 項。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.5.6 → 0.6.0** 做。
+
+## [0.5.6] - 2026-11-30
+
+- 執行子程序集中成 `BuildProcess`（原 `BuildDevice.Runner`：逾時、輪流讀兩條管線、UTF-8、`start_daemon`）（GodotToolBox#52）。建置前的遊戲測試改走它：超過 `[build] test_timeout`（新欄位，預設 600 秒）就砍掉、判逾時、建置失敗（原本用 `OS.execute` 會永遠等）；Windows 上測試輸出的中文不再是亂碼。`BuildPipeline.device_runner` 改成 `runner`，測試能換掉整個子程序執行（匯出不變，仍是 `OS.execute`）。GodotToolBox 的測試總管也改用它。新增 ADR-0008。
+- 升級步驟：套件 README「遷移」的 **0.5.5 → 0.5.6**。
+
+## [0.5.5] - 2026-11-30
+
+- 裝置測試先用 `BuildDevice.Runner.start_daemon()` 帶起 adb server（Windows 用 WMI 啟動）——原本 server 沒在跑時由建置程序帶起來，Windows 的 console 版 Godot 會等它結束，裝置測試通過後建置程序永遠不結束（GodotToolBox#43）；新增 ADR-0007。
+
+## [0.5.4] - 2026-11-30
+
+- `build.ps1`、`build.sh` 每次建置前都先 `--import`（原本只在類別快取沒有 `BuildPipeline` 時才匯入，已建置過的專案 pull 到新的 `class_name` 後測試 Parse Error），匯入輸出不再印到畫面；新增 ADR-0006、CONTEXT「類別快取」。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.5.3 → 0.5.4** 做。
+
+## [0.5.3] - 2026-11-30
+
+- 註解改成程式自己說明，理由搬進 `docs/adr/`，新增 `CONTEXT.md`；行為不變。
+
+## [0.5.2] - 2026-11-29
+
+- 測試依模組拆檔，行為不變（#37）。原本一支 `tests/build_kit_tests.gd` 拆成六支＋共用基底 `build_kit_test_base.gd`（見「測試與 Demo」），檢查數不變（148 項）。
+- 升級步驟：套件 README「遷移」的 **0.5.1 → 0.5.2**。
+
+## [0.5.1] - 2026-11-29
+
+- 裝置測試的 adb 呼叫不會因為 stderr 塞滿而卡死：`BuildDevice.Runner.run` 改成邊等程序結束邊輪流讀 stdout 與 stderr（非阻塞，原本先讀 stdout 到結束再讀 stderr，adb 往 stderr 寫超過管線緩衝區就永遠不結束）；單次呼叫逾時 `Runner.timeout`（預設 `BuildDevice.CALL_TIMEOUT` = 120 秒），超時 `OS.kill`、結束代碼 -1、訊息指向 `sop/mobile_export`。測試用真的子程序（`tests/fixture/noisy.gd`、`runner_probe.gd`，測試自己有逾時保護）（GodotToolBox#30）。
+- 升級步驟：套件 README「遷移」的 **0.5.0 → 0.5.1**。
+
+## [0.5.0] - 2026-11-28
+
+- 本機 Android 裝置測試（`-DeviceTest`／`--device-test`、`-Device`／`--device=`）：建置 → adb 安裝 → 專案在 `[device_test]` 宣告的步驟（launch、wait、wait_log、force_stop、home、clear_data、tap、swipe）→ 讀 logcat 用 `BuildTestVerdict` 判定，結束代碼 0／1；找不到 adb、沒有裝置、unauthorized 時明確失敗並指向 SOP；adb server 被別的工具重啟（offline、authorizing）時等最多 30 秒再重跑。啟動參數用 run-as 寫到 App 的 `user://build_kit_launch_args.txt`（Godot 4.8 的 Android 模板不收 intent 參數），App 用 `BuildDevice.received_launch_args()` 讀。`BuildDevice`（adb 透過可替換的 `Runner`）、`BuildAndroid.adb_path()`、`BuildPresets.option()`。MobileTest 用清單的自動模式驗收（GodotToolBox#16）。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.4.1 → 0.5.0** 做。
+
+## [0.4.1] - 2026-11-28
+
+- CI 的 `upload-artifact` 步驟（build job 的 zip、Android 的 debug／release APK）上傳失敗只印 `::warning::`、不讓 job 失敗（GitHub 額度用完時；本機建置是主要驗收迴路，建不出成品照樣失敗）；`--no-mobile`／`--if-configured` 篩完沒有平台時的訊息改成逐一說明每個平台為什麼這次不建。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.4.0 → 0.4.1** 做。
+
+## [0.4.0] - 2026-11-28
+
+- CI 建 Android（手動勾選或 tag 才跑；debug APK 一定建，release 要有使用者設定的 keystore secrets，沒有時略過並警告）；`[android] sdk_packages`（本機建置前檢查有沒有裝、CI 照它安裝）；debug keystore 可用 `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`；`build.gd` 的 `--no-mobile`、`--if-configured`（沒有要建的平台時略過、結束代碼 0）。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.3.0 → 0.4.0** 做。
+
+## [0.3.0] - 2026-11-28
+
+- 手機目標 `ios`（只在 macOS 上能建；其他系統沒指定平台時略過、指定時明確拒絕）、Mac 的 `build.sh`、Mac Agent 交接文件。Deep module 檢討後重構：手機目標共用 `BuildToolchain` 介面（`BuildPipeline.toolchains`），Android 的字串收回 `BuildAndroid`，平台名稱表集中在 `BuildConfig.PLATFORMS`，ETC2/ASTC 改在 `BuildPresets` 檢查（android、ios 共用）。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.2.0 → 0.3.0** 做。
+
+## [0.2.0] - 2026-11-28
+
+- 手機目標 `android`（預建模板匯出 APK、`<name>-<版本>-android.apk`、debug／release keystore、建置前檢查工具鏈並指向 SOP）；`check()` 多一個 `debug` 參數（有 android 時決定檢查哪個 keystore）。在 MobileTest 實際建出 APK、裝到模擬器啟動。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.1.3 → 0.2.0** 做。
+
+## [0.1.3] - 2026-11-27
+
+- `test()` 不再只看結束代碼，改用 `BuildTestVerdict`（要有測試數量且全過、沒有腳本錯誤）；原本測試行程沒跑完、但回傳 0 時也算通過。
+- 升級步驟：套件 README「遷移」的 **0.1.2 → 0.1.3**。
+
+## [0.1.2] - 2026-11-18
+
+- install 不需要先匯入專案；`export_presets.cfg` 沒進 git 改成提醒（不擋本機建置）；清理舊建置只動 build_kit 自己的資料夾（ElementPath 遷移時發現）。
+
+## [0.1.1] - 2026-11-18
+
+- `prune_dirs`／`shipped_dirs` 寫相對路徑（`assets/`）也從專案根目錄算（KingsBall 安裝時發現）。
+
+## [0.1.0] - 2026-11-18
+
+- 從 ElementPath 抽出；GodotToolBox 自己第一個使用。經 deep module 檢討：Pipeline 改成 check／test／build 三個方法回傳 Result、中途中斷自動還原、`-Check` 比對 Godot 版本與 `export_presets.cfg` 是否進 git、`[test_env]`、itch 某平台可留空、CI 錯誤註記。
