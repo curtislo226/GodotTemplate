@@ -87,7 +87,7 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
 
 ```ini
 [build_kit]
-version="0.8.0"                 ; 套件 CHANGELOG.md 最新已發布的版本
+version="0.8.1"                 ; 套件 CHANGELOG.md 最新已發布的版本
 commit="<GodotToolBox 的 commit>"  ; 從哪個 commit 複製；不知道時是空的
 sha256="<內容雜湊>"
 
@@ -98,7 +98,7 @@ files=PackedStringArray("CONFETTI.md", "examples/fx_confetti.gd")   ; 部分複�
 sha256="…"
 ```
 
-- **`-Check`、`-TestsOnly`（CI 每次 push 都跑）、建置前**都驗證每個套件的內容和 `sha256` 相同；不同就失敗，指出哪個套件，說明「套件要在 GodotToolBox 改」。沒有 `packages.cfg` 時不檢查。
+- **`-Check`、`-TestsOnly`（CI 推上 main 時跑）、建置前**都驗證每個套件的內容和 `sha256` 相同；不同就失敗，指出哪個套件，說明「套件要在 GodotToolBox 改」。沒有 `packages.cfg` 時不檢查。
 - 雜湊：每個檔案「相對路徑\n內容（CRLF 換成 LF）的 SHA-256\n」依路徑排序串起來再算一次 SHA-256；`.uid`、`.import` 的本體檔在就不算（GodotToolBox 的 docs/adr/0005）。整包的套件算資料夾裡所有檔案（有複製 `tests/` 就含 `tests/`），部分複本只算 `files`（部分複本自己的 `README.md` 不列，可以自由改）。
 - **`-Check` 提醒落後**：專案旁邊有 `../GodotToolBox`（上游）時，比對每個套件的 `version` 和上游 `addons/<套件>/CHANGELOG.md` 的最新版本，落後的每個一行「上游有新版：loc_kit 0.4.0 → 0.5.0（有「下游要做的事」，見 …/CHANGELOG.md）」；旁邊沒有上游（例如 CI）時一行「略過版本比對」。只是提醒，檢查照樣通過；什麼時候升級由專案自己決定（GodotToolBox 的 docs/adr/0006）。
 - **不要手改**：由 GodotToolBox 的 `tools/check_package_copies.gd` 產生（`--write-manifest=<專案>`）與更新（`--update=<專案>:<套件>`，刪掉舊的再複製、改寫 `packages.cfg`、印出跳過版本的遷移步驟），見 GodotToolBox `tools/README.md`。
@@ -242,14 +242,15 @@ git tag 是唯一來源（`v0.4.2`）：
 
 | 觸發 | 做什麼 |
 |---|---|
-| 每次 push（任何分支） | 跑測試（`--tests-only`）；`build.cfg` 有 Web 時匯出 Web 確認還能建（不留成品）。不另外跑 pull_request，避免同一個分支跑兩次 |
-| 推上 main、手動執行 | 匯出所有**桌面**平台（web、windows、macos；`--no-mobile`），zip 保留 1 天（Actions → 該次執行 → Artifacts） |
+| 推上 main | 只跑測試（`--tests-only`），不建置。其他分支、PR 不跑：開 PR 前在本機跑 `./build.ps1` |
+| 手動執行（使用者說「我要成品」：`gh workflow run build_kit.yml --ref <分支>`，或 Actions → Build → Run workflow） | 先跑測試，再匯出所有**桌面**平台（web、windows、macos；`--no-mobile`），zip 保留 3 天（Actions → 該次執行 → Artifacts） |
 | 推 `v*` tag | 正式建置、建立 GitHub Release（說明用 `CHANGELOG.md`）；`[itch] target` 有填且設了 `BUTLER_API_KEY` 時上傳 itch.io |
 | 手動執行勾「Build Android」、推 `v*` tag | `build.cfg` 有 android 時：Android job 建 debug APK（保留 3 天）；有 keystore secrets 時另外建 release APK，tag 時附在 Release。見下面「CI 的 Android」 |
 
 - Godot 與匯出模板從 godotengine/godot-builds 下載，有快取（同版本第二次起約省一半時間）。
-- 同一分支有新的 push 時，舊的執行會被取消（tag 不會）。
-- 跑在 Linux runner（Windows 版也在 Linux 匯出）。GitHub Free 的私人 repo 每月 2000 分鐘，接近上限時再把 push 的 Web 匯出拿掉。
+- 成品只在使用者明說要的時候建（GodotToolBox 的 docs/adr/0007）：push 不建置，省 Actions 分鐘數與 artifact 配額。
+- 同一分支有新的 push 時，舊的執行會被取消（tag 不會）；push 與手動執行分開排隊，push 不會取消正在建的成品。
+- 跑在 Linux runner（Windows 版也在 Linux 匯出）。GitHub Free 的私人 repo 每月 2000 分鐘。
 - 失敗時 log 會有 `::error::` 註記；匯出失敗會印出 Godot 輸出的最後 30 行；匯入失敗會印出匯入輸出。
 - 只有手機目標的專案（MobileTest）：桌面的 build job 會印「這次不建任何平台，略過（不是失敗）：android, ios 是手機目標…」，不算失敗（`--no-mobile --if-configured`）。
 - **artifact 上傳失敗只警告、不讓建置失敗**：所有 `upload-artifact` 步驟都是 `continue-on-error: true`，失敗時下一步印 `::warning::`（成品其實有建出來，常見原因是帳號的 artifact 儲存配額用完）。原因：GitHub 的額度（分鐘數、artifact 儲存）用完時，CI 不該因為「存不了成品」變紅、蓋掉真正的建置結果。**本機建置（`./build.ps1`）才是主要驗收迴路**，CI 只是額外確認；建不出成品（匯出失敗、APK 沒產生）照樣失敗。
@@ -345,6 +346,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.8.0 → 0.8.1**（成品等使用者明說才建）：`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`（只換 yml 也行，`addons/build_kit/` 其他檔案的行為沒變）。`build.cfg`、`build.ps1`、`build.sh` 不用動。專案自己的 workflow 照同一個原則改：推上 main 只跑檢查、建置與長時間的驗證改成手動執行。
 - **0.7.1 → 0.8.0**（`-Check` 提醒落後）：整個 `addons/build_kit/` 換掉（多了 `build_changelog.gd`）。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動。
 - **0.7.0 → 0.7.1**（`tap_node`）：整個 `addons/build_kit/` 換掉。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動；要用 `tap_node` 時 App 先掛 capture_kit 0.2.x 的 `CapSnapshot` autoload（capture_kit README「遷移 0.1.0 → 0.2.0」），再把 `[device_test] steps` 裡的 `tap:<x>,<y>` 換成 `tap_node:<名稱>`。
 - **0.6.2 → 0.7.0**（套件清單 `packages.cfg`）：整個 `addons/build_kit/` 換掉（多了 `build_packages.gd`），之後 `--headless --path . --import`。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動。

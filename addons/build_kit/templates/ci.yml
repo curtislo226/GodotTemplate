@@ -1,8 +1,9 @@
 # build_kit：測試與建置（由 tools/install.gd 複製到 .github/workflows/build_kit.yml）。
-#   每次 push：跑測試、匯出 Web 確認還能建（不留成品）
-#   推上 main：匯出所有平台，成品保留 1 天
+#   成品只在使用者明說要的時候建（GodotToolBox 的 docs/adr/0007）：
+#   推上 main：只跑測試（其他分支、PR 不跑，開 PR 前在本機跑 ./build.ps1）
+#   手動執行（gh workflow run build_kit.yml）：先跑測試，再匯出 build.cfg 所有桌面平台，成品保留 3 天
 #   打 v* tag：正式建置、建立 GitHub Release；build.cfg 有 [itch] target 且設了 BUTLER_API_KEY 時上傳 itch.io
-#   Android（build.cfg 的 targets 有 android）：只在手動執行勾「Build Android」或打 v* tag 時建（省分鐘數）。
+#   Android（build.cfg 的 targets 有 android）：只在手動執行勾「Build Android」或打 v* tag 時建。
 #     debug APK 一定建（臨時 debug keystore），保留 3 天；有 ANDROID_KEYSTORE_* secrets 時另外建 release APK，tag 時附在 Release
 #   artifact 上傳失敗只印警告；建不出成品照樣失敗
 #   macOS（build.cfg 的 targets 有 macos）：和 Web、Windows 一起在 Linux runner 建（ad-hoc 簽章）；itch 推打包好的 zip（保留執行權限）
@@ -12,6 +13,8 @@ name: Build
 
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       upload:
@@ -24,7 +27,7 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
@@ -47,12 +50,11 @@ jobs:
 
   build:
     needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
-    env:
-      FULL: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,16 +65,16 @@ jobs:
           templates: "true"
       - name: Build
         id: build
-        run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --no-mobile --if-configured --target=${{ env.FULL == ''true'' && ''all'' || ''web'' }}'
+        run: '"${{ steps.godot.outputs.godot }}" --headless --path . -s res://addons/build_kit/tools/build.gd -- --skip-tests --no-mobile --if-configured --target=all'
       - name: Keep the builds
         id: keep_builds
-        if: env.FULL == 'true' && steps.build.outputs.dir != ''
+        if: steps.build.outputs.dir != ''
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-${{ steps.build.outputs.version_file }}
           path: ${{ steps.build.outputs.dir }}/*.zip
-          retention-days: 1
+          retention-days: 3
       - name: Builds not kept
         if: steps.keep_builds.outcome == 'failure'
         run: echo "::warning::建置的 zip 沒有存成 artifact（上傳失敗，常見原因是帳號的 artifact 儲存配額用完）。zip 其實有建出來，建置本身沒問題；要拿成品請在本機用 ./build.ps1 建"

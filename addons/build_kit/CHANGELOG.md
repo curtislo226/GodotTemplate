@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-03
+
+### Changed
+
+- CI 的成品等使用者明說才建（GodotToolBox 的 docs/adr/0007）：`ci.yml` 只在推上 main（測試）、手動執行（測試＋所有桌面平台）、推 `v*` tag（正式發版）時跑；拿掉「每次 push 匯出 Web」與「推上 main 匯出所有平台」，其他分支與 PR 不跑。手動執行的成品保留 3 天（原本 1 天）。push 與手動執行分開排隊，push 不會取消正在建的成品。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.8.0 → 0.8.1** 做（`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`）。
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
