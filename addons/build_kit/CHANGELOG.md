@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-04
+
+### Fixed
+
+- 測試步驟（`BuildPipeline.test()`、`build()` 內的測試、`./build.ps1 -TestsOnly`、CI 的 test job）在 GUT 略過測試檔時算失敗：檔名符合測試規則但沒繼承 `GutTest` 的檔案原本照樣通過；失敗原因列出每一支被略過的 `res://` 路徑（語法錯誤原本只印第一個錯誤，看不出是哪支檔案）。判定靠 GUT 的 `Ignoring script … because` 警告，`log_level` 要 ≥ 1（GUT 預設）。
+- 測試失敗原因裡的腳本錯誤在 Windows 換行（CRLF）的輸出下夾著 CR，原因後半段在終端機上看不到。
+
+### 下游要做的事
+
+- 驗收測試用 `./build.ps1 -TestsOnly`，不要直接跑 GUT：GUT 略過有語法錯誤或沒繼承 `GutTest` 的測試檔時照樣印「All tests passed」、結束代碼 0。
+- WordTD：升級後可以評估拿掉自己的 `tests/test_suites_parse.gd`（`-TestsOnly` 已經擋住被略過的測試檔）。
+
 ## [0.8.1] - 2026-12-03
 
 ### Changed

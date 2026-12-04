@@ -17,7 +17,7 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildProcess` | 執行子程序：`run(程式, 參數, 逾時)` → `Outcome`（`code`、`text`、`timed_out`）；逾時就砍掉、stdout／stderr 輪流讀、UTF-8 解（Windows 中文不亂碼）。`start_daemon()` 帶起常駐程序（adb server）不讓 console 版 Godot 等它；`sleep()`、`now()` 是時鐘。建置前的測試、匯出、裝置測試的 adb、GodotToolBox 的測試總管都走它；`BuildPipeline.runner` 換成假的就能測整條建置（假匯出在暫存資料夾產生檔案）（ADR-0008） |
 | `BuildPackager` | zip、`append_to_copy()`（複製 Godot 的 macOS zip 再補檔，保留執行權限）、清掉舊建置 |
 | `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`；`github_output()` 是 `$GITHUB_OUTPUT` 的格式）；`artifact_file()` 產物命名；`runner`（`BuildProcess`）跑測試、匯出與 adb。CI 要的判斷（要不要建 android、SDK 套件、itch 推什麼）都在 `outputs`，YAML 只讀 |
-| `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
+| `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`、GUT 沒略過測試檔（`reason` 列出被略過的檔案）。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
 | `BuildPackages` | 專案根目錄的套件清單 `packages.cfg`（每個 GodotToolBox 套件的版本、來源 commit、部分複本的檔案、`sha256`）：讀寫、`content_hash()`（忽略 `.uid`、`.import`、CRLF／LF）、`problems()`（套件在專案裡被改過、資料夾或檔案不見）。`-Check`、`-TestsOnly`、建置前都驗證；GodotToolBox 的複本檢查與 `--update` 也用它算雜湊（GodotToolBox 的 docs/adr/0005） |
 | `BuildChangelog` | 套件的 `CHANGELOG.md`：`latest_version()`（最新已發布的版本，`Unreleased` 不算）、`has_actions()`（一段版本裡有沒有「下游要做的事」）、`compare_versions()`；`upstream_reminders()` 是 `-Check` 的上游版本比對。GodotToolBox 的 `tools/` 也用它讀版本 |
 | `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore` |
@@ -297,7 +297,7 @@ git tag 是唯一來源（`v0.4.2`）：
 - 建置時會暫時改 `export_presets.cfg`（先備份到 `build/.export_presets.backup`）、寫 `addons/build_kit/build_info.gen.tres`，結束時還原／刪除。中途被強制結束（Ctrl+C、當掉）時，**下一次 check／test／build 一開始會自動還原並提示**。
 - 測試需要環境變數（例如 ElementPath 的 `EP_TEST_LANGUAGE`）：寫在 `build.cfg` 的 `[test_env]`。
 - 建置前的測試最多跑 `[build] test_timeout` 秒（沒寫是 600），超過就砍掉、判「逾時」、建置失敗。測試比較久的專案在 `build.cfg` 的 `[build]` 加 `test_timeout=<秒>`。匯出每個平台最多 `[build] export_timeout` 秒（沒寫是 1800），超過也砍掉、判失敗。
-- **結束代碼 0 不代表通過**：`test()` 用 `BuildTestVerdict` 判定，測試輸出裡**一定要有測試數量**（GUT 會自己印；自己寫的測試最後印「N / M 通過」），否則判失敗。輸出裡有 `SCRIPT ERROR`、`Parse Error`、`Failed to load script` 也判失敗。GUT 的 Risky／Pending 不算失敗（和 GUT 一樣）。理由見 [ADR-0001](docs/adr/0001-exit-code-is-not-a-pass.md)。
+- **結束代碼 0 不代表通過**：`test()` 用 `BuildTestVerdict` 判定，測試輸出裡**一定要有測試數量**（GUT 會自己印；自己寫的測試最後印「N / M 通過」），否則判失敗。輸出裡有 `SCRIPT ERROR`、`Parse Error`、`Failed to load script` 也判失敗。GUT 略過測試檔（有語法錯誤，或檔名符合規則但沒繼承 `GutTest`）時判失敗，原因列出每一支被略過的檔案；這要靠 GUT 的警告，`log_level` 設 0 會關掉警告、就抓不到。直接跑 GUT 不會擋，驗收用 `./build.ps1 -TestsOnly`。GUT 的 Risky／Pending 不算失敗（和 GUT 一樣）。理由見 [ADR-0001](docs/adr/0001-exit-code-is-not-a-pass.md)。
 - 需要「測試輸出檢查」這類專案專屬的把關：寫成專案自己的 GDScript 測試入口（像 GodotToolBox 的 `tools/run_all_tests.gd`），`test_args` 指向它。
 - 只支援 GDScript 專案（沒有 .NET 匯出）。
 - 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調，或改用 `tap_node`（要 capture_kit 的畫面快照，見「用節點名稱點」）。單次 adb 呼叫最多 120 秒（`BuildDevice.CALL_TIMEOUT`），超過就砍掉程序、那一步失敗並指向 SOP；整體等 logcat 結果的時間是 `[device_test] timeout`。
@@ -346,6 +346,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.8.1 → 0.8.2**（GUT 略過的測試檔算失敗）：複製整個 `addons/build_kit/`，`build.cfg`、`build.ps1`、`build.sh`、yml 都不用動。之後驗收用 `./build.ps1 -TestsOnly`，不要直接跑 GUT；自己寫過「逐一 load 測試檔」守護測試的專案可以評估拿掉。
 - **0.8.0 → 0.8.1**（成品等使用者明說才建）：`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`（只換 yml 也行，`addons/build_kit/` 其他檔案的行為沒變）。`build.cfg`、`build.ps1`、`build.sh` 不用動。專案自己的 workflow 照同一個原則改：推上 main 只跑檢查、建置與長時間的驗證改成手動執行。
 - **0.7.1 → 0.8.0**（`-Check` 提醒落後）：整個 `addons/build_kit/` 換掉（多了 `build_changelog.gd`）。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動。
 - **0.7.0 → 0.7.1**（`tap_node`）：整個 `addons/build_kit/` 換掉。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動；要用 `tap_node` 時 App 先掛 capture_kit 0.2.x 的 `CapSnapshot` autoload（capture_kit README「遷移 0.1.0 → 0.2.0」），再把 `[device_test] steps` 裡的 `tap:<x>,<y>` 換成 `tap_node:<名稱>`。

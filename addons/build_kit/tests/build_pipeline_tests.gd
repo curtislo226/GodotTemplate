@@ -31,6 +31,26 @@ func _test_verdict() -> void:
 	v = BuildTestVerdict.judge(0, gut)
 	_check(not v.ok and v.passed == 8 and v.total == 9, "GUT：Failing Tests 1（含 ANSI 色碼）→ 8 / 9 失敗")
 	_check(not BuildTestVerdict.judge(0, "Nothing was run.\nTests                0").ok, "GUT：沒有跑任何測試 → 失敗")
+	_test_verdict_skipped_gut_scripts()
+
+
+func _test_verdict_skipped_gut_scripts() -> void:
+	const GUT_PASSED: String = "Totals\n------\nWarnings              1\n\nScripts               1\nTests                 1\nPassing Tests         1\nAsserts               1\n\n\u001b[32m---- All tests passed! ----\n\u001b[0m"
+	const NOT_GUT_TEST: String = "\u001b[33m[GUT WARNING]:  \u001b[0mIgnoring script res://tests/test_node.gd because it does not extend GutTest\n"
+	var v: BuildTestVerdict = BuildTestVerdict.judge(0, NOT_GUT_TEST + GUT_PASSED)
+	_check(not v.ok and v.reason.contains("res://tests/test_node.gd"), "GUT 略過沒繼承 GutTest 的測試檔 → 失敗，原因列出檔案")
+	var parse_failed: String = ""
+	for path: String in ["res://tests/test_a.gd", "res://tests/sub/test_b.gd"]:
+		parse_failed += "ERROR: Failed to load script \"%s\" with error \"Parse error\".\n" % path
+		parse_failed += "\u001b[33m[GUT WARNING]:  \u001b[0mIgnoring script %s because it does not extend GutTest\n" % path
+	v = BuildTestVerdict.judge(0, parse_failed + GUT_PASSED)
+	_check(not v.ok and v.reason.contains("res://tests/test_a.gd") and v.reason.contains("res://tests/sub/test_b.gd"),
+		"兩支有語法錯誤的測試檔被略過 → 失敗，原因列出兩支")
+	v = BuildTestVerdict.judge(0, parse_failed.replace("\n", "\r\n") + GUT_PASSED)
+	_check(not v.reason.contains("\r") and v.reason.contains("res://tests/sub/test_b.gd"), "Windows 換行（CRLF）：原因是一行，不夾 CR")
+	v = BuildTestVerdict.judge(1, NOT_GUT_TEST + GUT_PASSED)
+	_check(not v.ok and v.reason.contains("res://tests/test_node.gd"), "結束代碼非 0 時，原因也列出被略過的測試檔")
+	_check(BuildTestVerdict.judge(0, GUT_PASSED).ok, "GUT 全過、沒有略過的測試檔 → 通過")
 
 
 func _test_pipeline() -> void:
