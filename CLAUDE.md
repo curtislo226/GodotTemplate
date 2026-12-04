@@ -16,6 +16,7 @@
 
 ## 規則
 
+- 名詞見 `CONTEXT.md`：用表裡的詞、不用「別說」；新概念先寫進 `CONTEXT.md` 再命名。目錄的規則寫在那個目錄的 `CLAUDE.md`（用到才建），重大決策寫 `docs/adr/`；分工見 `docs/agents/domain.md`。
 - `addons/` 不要改；套件問題開 GodotToolBox issue（見 `docs/agents/issue-tracker.md`）。
 - 測試：`./build.ps1 -TestsOnly`（看輸出的通過數，結束代碼 0 不代表通過）。
 - 建置：`./build.ps1`；成品（CI 的 build）等使用者明說才建（GodotToolBox ADR-0007）。
