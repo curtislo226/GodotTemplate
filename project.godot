@@ -1,9 +1,4 @@
-; Engine configuration file.
-; Generated from godot-template. Most settings are best edited in the
-; Godot editor UI rather than this file directly.
-;
-; After cloning: in Claude Code, run `/godot-bootstrap` to scaffold
-; autoloads + CLAUDE.md tailored to this project's scope.
+; Godot 專案設定，用 Godot 編輯器修改。
 
 config_version=5
 
