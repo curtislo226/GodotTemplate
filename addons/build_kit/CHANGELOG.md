@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-04
+
+### Fixed
+
+- `-Check`（沒指定平台）在 `build.cfg` 的平台全部被略過時照樣通過，印「這台機器都略過了，只檢查了設定」：只有手機目標的專案（MobileTest：android、ios）在沒有 release keystore 的 Windows 上，0.10.0 仍因「沒有可以在這台機器上建的平台」失敗，和 0.10.0「MobileTest 升級後 `-Check` 就會通過」的說法不符。真的建置（`./build.ps1`）沒有平台可建時照舊失敗。
+
+### 下游要做的事
+
+- MobileTest：升級到 0.10.1 後，沒有 release keystore 的 `./build.ps1 -Check` 就會通過。其他專案整包換掉即可。
+
 ## [0.10.0] - 2026-12-04
 
 ### Changed

@@ -95,7 +95,15 @@ func _test_pipeline() -> void:
 	pipeline = BuildPipeline.new(_config({"targets": "PackedStringArray(\"ios\")"}))
 	pipeline.toolchains = {"ios": _ios_machine("Windows")}
 	result = pipeline.check()
-	_check(not result.ok and "\n".join(result.lines).contains("沒有"), "check：略過之後沒有平台可以建 → 失敗")
+	_check(result.ok and "\n".join(result.lines).contains("略過 ios") and "\n".join(result.lines).contains("只檢查了設定"),
+		"check：全部平台都略過（這台機器建不了）→ 只檢查設定、結果 ok，並說沒有平台可建：%s" % "\n".join(result.lines))
+	result = pipeline.build(PackedStringArray(), false, false)
+	_check(not result.ok and "\n".join(result.lines).contains("沒有可以在這台機器上建的平台"), "build：全部平台都略過 → 失敗（沒有產物不算建好）")
+	pipeline = BuildPipeline.new(_config({"targets": "PackedStringArray(\"android\", \"ios\")"}))
+	pipeline.toolchains = {"android": _android_machine(), "ios": _ios_machine("Windows")}
+	result = pipeline.check()
+	_check(result.ok and "\n".join(result.lines).contains("略過 android") and "\n".join(result.lines).contains("略過 ios"),
+		"check：只有手機目標、release 沒設 keystore、在 Windows（MobileTest）→ 兩個都略過、結果 ok：%s" % "\n".join(result.lines))
 	pipeline = BuildPipeline.new(_config({"targets": "PackedStringArray(\"web\", \"android\")"}))
 	pipeline.toolchains = {"android": _android_machine(), "ios": _ios_machine("Windows")}
 	result = pipeline.check()

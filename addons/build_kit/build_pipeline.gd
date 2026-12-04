@@ -44,10 +44,14 @@ func _init(config: BuildConfig) -> void:
 	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
-## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈（沒指定 targets 時略過這台機器建不了、release 沒有 keystore 的目標），並提醒比上游舊的套件（不影響結果）。
+## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈（沒指定 targets 時略過這台機器建不了、release 沒有 keystore 的目標；全部略過時只檢查設定），並提醒比上游舊的套件（不影響結果）。
 func check(targets: PackedStringArray = PackedStringArray(), debug: bool = false) -> Result:
 	_begin()
-	_check_into(_resolve(targets, debug), debug)
+	var wanted: PackedStringArray = _resolve(targets, debug)
+	var all_skipped: bool = targets.is_empty() and wanted.is_empty() and not _config.targets.is_empty()
+	if all_skipped:
+		_say("build.cfg 的平台（%s）這台機器都略過了，只檢查了設定" % ", ".join(_config.targets))
+	_check_into(wanted, debug, all_skipped)
 	for line: String in BuildChangelog.upstream_reminders(_project):
 		_say(line)
 	if _result.ok:
@@ -170,9 +174,9 @@ func _resolve(targets: PackedStringArray, debug: bool) -> PackedStringArray:
 	return wanted
 
 
-func _check_into(targets: PackedStringArray, debug: bool) -> bool:
+func _check_into(targets: PackedStringArray, debug: bool, nothing_to_build_ok: bool = false) -> bool:
 	var problems: PackedStringArray = _config.problems()
-	if targets.is_empty() and problems.is_empty():
+	if targets.is_empty() and problems.is_empty() and not nothing_to_build_ok:
 		problems.append("沒有可以在這台機器上建的平台（build.cfg 的 targets：%s）" % ", ".join(_config.targets))
 	for target: String in targets:
 		if not BuildConfig.TARGETS.has(target):

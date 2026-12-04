@@ -120,7 +120,7 @@ sha256="…"
 | | debug（`-DebugBuild`） | release |
 |---|---|---|
 | keystore | Godot 的 debug keystore（editor settings 的 `export/android/debug_keystore`，或 `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`） | 你自己的：環境變數 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`、`_USER`、`_PASSWORD`（Godot 本身就認這三個） |
-| 沒有時 | `-Check`／建置一開始就失敗並說明 | 沒指定平台（建 `build.cfg` 全部 targets）時**略過 android**、印一行說缺哪幾個變數與 SOP「簽章（keystore）」，其他平台照建、結果通過（和 CI 沒有 keystore secrets 時一樣）；明確 `-Target android` 才失敗。**密碼不寫進 repo**，CI 用 GitHub secrets（使用者自己設定） |
+| 沒有時 | `-Check`／建置一開始就失敗並說明 | 沒指定平台（建 `build.cfg` 全部 targets）時**略過 android**、印一行說缺哪幾個變數與 SOP「簽章（keystore）」，其他平台照建、結果通過（和 CI 沒有 keystore secrets 時一樣）；`build.cfg` 的平台全部被略過（例：MobileTest 只有 android、ios，在 Windows 上）時 `-Check` 只檢查設定、照樣通過，真的建置則因為沒有平台可建而失敗；明確 `-Target android` 才失敗。**密碼不寫進 repo**，CI 用 GitHub secrets（使用者自己設定） |
 
 - `version/name` 寫入版本字串、`version/code`（versionCode）＝ major×10⁷＋minor×10⁵＋patch×10³＋tag 之後的 commit 數，新版一定比舊版大（minor、patch 最多 99，commit 數最多 999）。
 - 建置前 `BuildAndroid` 先檢查：android 匯出模板、Android SDK 路徑、JDK（17 以上；PATH 上的 JDK 8 不能用）、keystore、ETC2/ASTC。**SDK 裡要哪一版 build-tools／platform 由 Godot 自己檢查**（4.8-dev6 要 `build-tools;36.1.0` 與 `platforms;android-36`），匯出失敗時看印出的 Godot 輸出與 SOP「已知問題」。
@@ -367,6 +367,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.10.0 → 0.10.1**（全部平台都略過時 `-Check` 照樣通過）：複製整個 `addons/build_kit/`，其他都不用動。
 - **0.9.0 → 0.10.0**（沒有 release keystore 時預設建置略過 android）：複製整個 `addons/build_kit/`，`build.cfg`（targets 保留 android，CI 的 Android job 讀它）、`build.ps1`、`build.sh`、yml 都不用動。之後沒設 release keystore 的 `./build.ps1 -Check`、`./build.ps1` 就會通過（略過 android 並印一行說明）。
 - **0.8.2 → 0.9.0**（推上 main 可以不跑 CI、同一個 commit 重建時取代舊建置）：複製整個 `addons/build_kit/`，然後**用 `install.gd -- --workflow` 重新產生 `.github/workflows/build_kit.yml`**（不要再直接複製 `templates/ci.yml`；沒有 `[ci]` 的 `build.cfg` 照舊推上 main 跑測試，產生出來的內容和樣板一樣）。要推上 main 不跑 CI 的專案在 `build.cfg` 加 `[ci] run_on_main_push=false` 再產生一次（見「推上 main 不跑 CI」）。`build.ps1`、`build.sh` 不用動。
 - **0.8.1 → 0.8.2**（GUT 略過的測試檔算失敗）：複製整個 `addons/build_kit/`，`build.cfg`、`build.ps1`、`build.sh`、yml 都不用動。之後驗收用 `./build.ps1 -TestsOnly`，不要直接跑 GUT；自己寫過「逐一 load 測試檔」守護測試的專案可以評估拿掉。
