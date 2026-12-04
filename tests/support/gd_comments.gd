@@ -58,14 +58,21 @@ static func comments(source: String) -> Array[Dictionary]:
 
 static func read_exceptions(text: String) -> Array[PackedStringArray]:
 	var exceptions: Array[PackedStringArray] = []
-	for row: String in text.split("\n", false):
-		var fields: PackedStringArray = row.split("|")
-		if fields.size() != EXCEPTION_FIELDS:
-			continue
-		for index: int in fields.size():
-			fields[index] = fields[index].strip_edges()
-		exceptions.append(fields)
+	for row: String in text.split("
+", false):
+		var fields: PackedStringArray = _exception_fields(row)
+		if not fields.is_empty():
+			exceptions.append(fields)
 	return exceptions
+
+
+static func malformed_exception_rows(text: String) -> PackedStringArray:
+	var malformed: PackedStringArray = PackedStringArray()
+	for row: String in text.split("
+", false):
+		if not row.strip_edges().is_empty() and _exception_fields(row).is_empty():
+			malformed.append(row)
+	return malformed
 
 
 static func is_excepted(exceptions: Array[PackedStringArray], path: String, code_line: String) -> bool:
@@ -73,6 +80,17 @@ static func is_excepted(exceptions: Array[PackedStringArray], path: String, code
 		if fields[0] == path and code_line.strip_edges().begins_with(fields[1]):
 			return true
 	return false
+
+
+static func _exception_fields(row: String) -> PackedStringArray:
+	var fields: PackedStringArray = row.split("|")
+	if fields.size() != EXCEPTION_FIELDS:
+		return PackedStringArray()
+	for index: int in fields.size():
+		fields[index] = fields[index].strip_edges()
+		if fields[index].is_empty():
+			return PackedStringArray()
+	return fields
 
 
 static func _is_region_marker(comment: String) -> bool:
