@@ -5,7 +5,7 @@
 ## 怎麼用
 
 1. 在 GitHub 用這個 template 開新 repo：`gh repo create <遊戲名> --template curtislo226/GodotTemplate --private --clone`
-2. clone 下來後，在專案根目錄開 Claude Code，跑 `/godot-bootstrap`：它會加套件、產生正式版 `CLAUDE.md`。
+2. clone 下來後，在專案根目錄開 Claude Code，跑 `/godot-bootstrap`：它會加套件、問要不要裝 Godot MCP（預設 Coding-Solo 的 `godot-mcp`，只裝在這個專案）、產生正式版 `CLAUDE.md`。
 3. 用 Godot 開 `project.godot`（不要用「新增專案」）。
 
 ## 預裝
