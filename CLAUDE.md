@@ -17,6 +17,6 @@
 ## 規則
 
 - `addons/` 不要改；套件問題開 GodotToolBox issue（見 `docs/agents/issue-tracker.md`）。
-- 測試：`godot --headless --path . -s res://addons/gut/gut_cmdln.gd -gconfig=res://.gutconfig.json -gexit`（看輸出的通過數，結束代碼 0 不代表通過）。
+- 測試：`./build.ps1 -TestsOnly`（看輸出的通過數，結束代碼 0 不代表通過）。
 - 建置：`./build.ps1`；成品（CI 的 build）等使用者明說才建（GodotToolBox ADR-0007）。
 - commit、push 前要先問使用者。
