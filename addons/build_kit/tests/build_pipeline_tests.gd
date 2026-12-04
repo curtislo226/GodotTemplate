@@ -53,6 +53,25 @@ func _test_verdict_skipped_gut_scripts() -> void:
 	_check(BuildTestVerdict.judge(0, GUT_PASSED).ok, "GUT 全過、沒有略過的測試檔 → 通過")
 
 
+func _test_check_workflow_switch() -> void:
+	var workflow: String = _dir.path_join(".github/workflows/build_kit.yml")
+	_write(workflow, FileAccess.get_file_as_string(BuildInstaller.TEMPLATES + "ci.yml"))
+	var result: BuildPipeline.Result = BuildPipeline.new(_config({"run_on_main_push": "false"})).check()
+	_check(not result.ok and "\n".join(result.lines).contains("run_on_main_push") and "\n".join(result.lines).contains("--workflow"),
+		"check：build.cfg 關掉推上 main 的 CI、workflow 卻還會跑 → 失敗，說明怎麼重新產生")
+	result = BuildPipeline.new(_config({"run_on_main_push": "false", "targets": "PackedStringArray(\"web\", \"mac\")"})).check()
+	_check("\n".join(result.lines).contains("「mac」") and "\n".join(result.lines).contains("run_on_main_push"),
+		"check：設定還有別的問題時，workflow 不一致也一起列出")
+	BuildInstaller.install_workflow(_dir)
+	_check(BuildPipeline.new(_config({"run_on_main_push": "false"})).check().ok, "check：重新產生 workflow 後一致 → 通過")
+	result = BuildPipeline.new(_config()).check()
+	_check(not result.ok and "\n".join(result.lines).contains("run_on_main_push"), "check：反過來（build.cfg 要跑、workflow 不跑）也算不一致")
+	_write(workflow, FileAccess.get_file_as_string(BuildInstaller.TEMPLATES + "ci.yml").replace("\n", "\r\n"))
+	_check(BuildPipeline.new(_config()).check().ok, "check：workflow 是 CRLF 換行（Windows 的 git）也認得推上 main 會跑")
+	DirAccess.remove_absolute(workflow)
+	_check(BuildPipeline.new(_config()).check().ok, "check：沒有 workflow（不用 CI 的專案）不檢查")
+
+
 func _test_pipeline() -> void:
 	print("[BuildPipeline]")
 	_write(_dir.path_join("export_presets.cfg"), PRESETS)
@@ -79,6 +98,7 @@ func _test_pipeline() -> void:
 	_check(not result.ok and "\n".join(result.lines).contains("沒有"), "check：略過之後沒有平台可以建 → 失敗")
 	result = BuildPipeline.new(_config({"godot_version": "\"4.7-stable\""})).check()
 	_check(not result.ok and "\n".join(result.lines).contains("4.7-stable"), "check：正在跑的 Godot 和 build.cfg 不同")
+	_test_check_workflow_switch()
 	result = BuildPipeline.new(_config({"godot_version": "\"4.7-stable\""})).build()
 	_check(not result.ok and not FileAccess.file_exists(_dir.path_join(BuildPresets.BACKUP)), "build：檢查沒過就不動任何檔案")
 	config = _config()

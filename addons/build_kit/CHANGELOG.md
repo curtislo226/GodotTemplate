@@ -5,6 +5,29 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
+### Added
+
+- `build.cfg` 的 `[ci] run_on_main_push`（GodotToolBox#140）：設 `false` 時推上 main 不啟動任何 job，只在推 `v*` tag 與手動執行時跑（私人 repo 省 Actions 分鐘數）；沒寫時照舊推上 main 跑測試。`build_kit.yml` 改由 `install.gd` 照 `build.cfg` 產生，新增 `install.gd -- --workflow`（只重新產生 workflow）；`-Check` 與每次建置前比對 `build_kit.yml` 和開關，不一致時失敗並給重新產生的指令（ADR-0009）。`install.gd` 遇到不認得的參數（或 `--workflow` 配 `--force`）結束代碼 2、什麼都不寫。測試 232 → 243 項。
+
+### Changed
+
+- 本機同一個 commit 重建時取代舊的那份建置（GodotToolBox#141）：版本號相同、只差 `.dirty` 或打了 tag 的同一個 commit，`build/` 只留剛建的一份，`keep_builds` 份裡每一份都是不同的 commit；debug 建置和一般建置分開算。沒有 `build_info.json` 的資料夾照舊不動。測試 229 → 232 項。
+
+### 下游要做的事
+
+- 照套件 README「遷移」的 **0.8.2 → 0.9.0** 做：複製整個 `addons/build_kit/` 後，用 `godot --headless --path . -s res://addons/build_kit/tools/install.gd -- --workflow` 重新產生 `.github/workflows/build_kit.yml`；之後**不要再直接複製 `templates/ci.yml`**（沒有 `[ci]` 的專案產生出來和樣板一樣，行為不變）。
+- 要推上 main 不跑 CI 的專案（ElementPath，curtislo226/element-path#2）：`build.cfg` 加
+
+  ```ini
+  [ci]
+  run_on_main_push=false
+  ```
+
+  再跑一次 `install.gd -- --workflow`，`build.cfg` 與 `build_kit.yml` 一起 commit；`./build.ps1 -Check` 通過就是一致。之後 push 的 commit 訊息不用再加 `[skip ci]`。
+- 同一個 commit 重建時取代舊建置（curtislo226/element-path#3）不用設定；「HEAD 跟最新那份同一個 commit 就不重建」的手動規則可以拿掉。
+
 ## [0.8.2] - 2026-12-04
 
 ### Fixed

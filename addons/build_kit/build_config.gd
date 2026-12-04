@@ -45,6 +45,8 @@ var device_steps: PackedStringArray = BuildDevice.DEFAULT_STEPS.duplicate()
 var device_launch_args: PackedStringArray = PackedStringArray()
 ## 步驟做完後，最多等幾秒讓 logcat 出現全過的測試數量行
 var device_timeout: float = 60.0
+## 推上 main 時 CI 跑測試；false = 只在推 v* tag 與手動執行時跑（install.gd 照它產生 build_kit.yml）
+var run_on_main_push: bool = true
 ## itch.io：user/game；空 = 不上傳
 var itch_target: String = ""
 ## 平台 → itch channel；某個平台的 channel 留空 = 那個平台不上傳
@@ -80,6 +82,7 @@ static func load_from(cfg_path: String = PATH) -> BuildConfig:
 	config.prune_dirs = _res_dirs(PackedStringArray(file.get_value("export", "prune_dirs", config.prune_dirs)))
 	config.shipped_dirs = _res_dirs(PackedStringArray(file.get_value("export", "shipped_dirs", config.shipped_dirs)))
 	config.itch_target = String(file.get_value("itch", "target", ""))
+	config.run_on_main_push = BuildInstaller.runs_on_main_push(file)
 	config.android_sdk_packages = PackedStringArray(file.get_value("android", "sdk_packages", config.android_sdk_packages))
 	config.device_steps = PackedStringArray(file.get_value("device_test", "steps", config.device_steps))
 	config.device_launch_args = PackedStringArray(file.get_value("device_test", "launch_args", config.device_launch_args))

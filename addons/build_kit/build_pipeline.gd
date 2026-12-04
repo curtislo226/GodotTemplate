@@ -87,7 +87,7 @@ func build(targets: PackedStringArray = PackedStringArray(), debug: bool = false
 	_touch(builds_dir.path_join(".gdignore"))
 	if not _export_all(wanted, version, out_dir, debug) or not _package(wanted, version, out_dir, debug, run_tests):
 		return _result
-	var removed: PackedStringArray = BuildPackager.prune(builds_dir, _config.keep_builds)
+	var removed: PackedStringArray = BuildPackager.prune(builds_dir, _config.keep_builds, out_dir.get_file())
 	if not removed.is_empty():
 		_say("清掉舊的建置：%s" % ", ".join(removed))
 	_say("完成：%s" % out_dir)
@@ -178,6 +178,7 @@ func _check_into(targets: PackedStringArray, debug: bool) -> bool:
 			problems.append("不認得的平台「%s」（只支援 %s）" % [target, ", ".join(BuildConfig.TARGETS)])
 	if problems.is_empty():
 		problems.append_array(BuildPresets.new(_project).problems(_presets_for(targets)))
+	problems.append_array(BuildInstaller.workflow_problems(_project, _config.run_on_main_push))
 	for target: String in targets:
 		if toolchains.has(target):
 			problems.append_array((toolchains[target] as BuildToolchain).problems(debug))

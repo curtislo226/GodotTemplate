@@ -15,12 +15,12 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildIos` | 只在 macOS 上能建（其他系統明確拒絕、指向交接文件）：iOS 匯出模板、Xcode；`xcodebuild_args()` 組建到 iPhone 的參數 |
 | `BuildDevice` | 本機 Android 裝置測試：選裝置（`adb devices`）、`adb install -r`、照 `build.cfg` 的 `[device_test] steps` 操作 App（`launch`、`wait`、`wait_log`、`force_stop`、`home`、`clear_data`、`tap`、`tap_node`、`swipe`）、讀 logcat（tag `godot`）用 `BuildTestVerdict` 判定。adb 呼叫都經過 `BuildProcess`（測試換成假的） |
 | `BuildProcess` | 執行子程序：`run(程式, 參數, 逾時)` → `Outcome`（`code`、`text`、`timed_out`）；逾時就砍掉、stdout／stderr 輪流讀、UTF-8 解（Windows 中文不亂碼）。`start_daemon()` 帶起常駐程序（adb server）不讓 console 版 Godot 等它；`sleep()`、`now()` 是時鐘。建置前的測試、匯出、裝置測試的 adb、GodotToolBox 的測試總管都走它；`BuildPipeline.runner` 換成假的就能測整條建置（假匯出在暫存資料夾產生檔案）（ADR-0008） |
-| `BuildPackager` | zip、`append_to_copy()`（複製 Godot 的 macOS zip 再補檔，保留執行權限）、清掉舊建置 |
+| `BuildPackager` | zip、`append_to_copy()`（複製 Godot 的 macOS zip 再補檔，保留執行權限）、清掉舊建置（同一個 commit 重建時取代舊的那份） |
 | `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`；`github_output()` 是 `$GITHUB_OUTPUT` 的格式）；`artifact_file()` 產物命名；`runner`（`BuildProcess`）跑測試、匯出與 adb。CI 要的判斷（要不要建 android、SDK 套件、itch 推什麼）都在 `outputs`，YAML 只讀 |
 | `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`、GUT 沒略過測試檔（`reason` 列出被略過的檔案）。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
 | `BuildPackages` | 專案根目錄的套件清單 `packages.cfg`（每個 GodotToolBox 套件的版本、來源 commit、部分複本的檔案、`sha256`）：讀寫、`content_hash()`（忽略 `.uid`、`.import`、CRLF／LF）、`problems()`（套件在專案裡被改過、資料夾或檔案不見）。`-Check`、`-TestsOnly`、建置前都驗證；GodotToolBox 的複本檢查與 `--update` 也用它算雜湊（GodotToolBox 的 docs/adr/0005） |
 | `BuildChangelog` | 套件的 `CHANGELOG.md`：`latest_version()`（最新已發布的版本，`Unreleased` 不算）、`has_actions()`（一段版本裡有沒有「下游要做的事」）、`compare_versions()`；`upstream_reminders()` 是 `-Check` 的上游版本比對。GodotToolBox 的 `tools/` 也用它讀版本 |
-| `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore` |
+| `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore`；照 `build.cfg` 的 `[ci] run_on_main_push` 產生 `build_kit.yml`（`install_workflow()`）、`workflow_problems()` 比對兩者（[ADR-0009](docs/adr/0009-workflow-generated-from-build-cfg.md)） |
 | `tools/build.gd`、`tools/install.gd` | 命令列入口（`build.ps1`、`build.sh`（Mac）與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
 
 **專案 = `build.cfg` 所在的資料夾**：`export_presets.cfg`、git、測試、`build/` 都以它為準。排除清單與 `BuildInfo` 一律針對正在執行的專案（實際使用時兩者相同）。
@@ -37,12 +37,12 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 godot --headless --path . -s res://addons/build_kit/tools/install.gd
 ```
 
-剛複製進來、還沒匯入過的專案也能直接跑。會寫入（已存在的不覆蓋，`-- --force` 才覆蓋）：`build.ps1`、`build.sh`（macOS／Linux；iOS 建置機用）、`build.cfg`、`.github/workflows/build_kit.yml`、`.github/actions/setup-godot/action.yml`，並在 `.gitignore` 加 `/build/` 與 `build_info.gen.tres`。然後：
+剛複製進來、還沒匯入過的專案也能直接跑。會寫入（已存在的不覆蓋，`-- --force` 才覆蓋）：`build.ps1`、`build.sh`（macOS／Linux；iOS 建置機用）、`build.cfg`、`.github/workflows/build_kit.yml`（照 `build.cfg` 產生）、`.github/actions/setup-godot/action.yml`，並在 `.gitignore` 加 `/build/` 與 `build_info.gen.tres`。`-- --workflow` 只照現在的 `build.cfg` 重新產生 `build_kit.yml`，其他檔案不動（不能和 `--force` 一起用）。參數打錯時結束代碼 2、什麼都不寫。然後：
 
 1. 編輯器「專案 → 匯出」新增 **Web** 與 **Windows Desktop** 兩個 preset（名稱照 `build.cfg` 的 `[presets]`）。`export_presets.cfg` **要進 git**（Godot 4 的密碼在 `.godot/export_credentials.cfg`，不在這個檔）。
    - Web：`variant/thread_support` 與 `variant/extensions_support` 關閉（`-Check` 會擋）
    - Windows：`binary_format/embed_pck=true`、`application/icon` 用 `.ico`、`modify_resources=true`
-2. 填 `build.cfg`（說明在檔案裡）：`name`、`godot_version`、`test_args`、`[test_env]`、`bundle`、`[export]`、`[itch]`。
+2. 填 `build.cfg`（說明在檔案裡）：`name`、`godot_version`、`test_args`、`[test_env]`、`bundle`、`[export]`、`[ci]`、`[itch]`。
 3. `./build.ps1 -Check`（檢查 build.cfg、preset、Godot 版本；`export_presets.cfg` 還沒進 git 時只提醒，本機照樣能建），再 `./build.ps1`。
 4. 遊戲裡顯示版本：`version_label.text = BuildInfo.label()`。
 
@@ -80,6 +80,7 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
 每次（含 `-Check`、`-TestsOnly`）都先 `--import` 一次再建置（已匯入的專案約 3–5 秒），pull 到新的 `class_name` 或素材不用手動匯入；理由見 [ADR-0006](docs/adr/0006-import-before-every-build.md)。
 
 本機 `build/` 只保留最近 `keep_builds` 次（預設 5）；只算 build_kit 建出來的資料夾（有 `build_info.json` 的），舊流程的輸出或自己放的東西不會被刪。
+同一個 commit 再建一次（版本號相同，或只差 `.dirty`、打了 tag 變成正式版）時，取代這個 commit 的舊建置，所以保留的每一份都是不同的 commit；debug 建置（`-debug` 資料夾）和一般建置分開算，建 debug APK 不會刪掉同一個 commit 的一般建置。
 
 ## 套件清單（packages.cfg）
 
@@ -242,7 +243,7 @@ git tag 是唯一來源（`v0.4.2`）：
 
 | 觸發 | 做什麼 |
 |---|---|
-| 推上 main | 只跑測試（`--tests-only`），不建置。其他分支、PR 不跑：開 PR 前在本機跑 `./build.ps1` |
+| 推上 main | 只跑測試（`--tests-only`），不建置。其他分支、PR 不跑：開 PR 前在本機跑 `./build.ps1`。`[ci] run_on_main_push=false` 時連測試都不跑（見下面「推上 main 不跑 CI」） |
 | 手動執行（使用者說「我要成品」：`gh workflow run build_kit.yml --ref <分支>`，或 Actions → Build → Run workflow） | 先跑測試，再匯出所有**桌面**平台（web、windows、macos；`--no-mobile`），zip 保留 3 天（Actions → 該次執行 → Artifacts） |
 | 推 `v*` tag | 正式建置、建立 GitHub Release（說明用 `CHANGELOG.md`）；`[itch] target` 有填且設了 `BUTLER_API_KEY` 時上傳 itch.io |
 | 手動執行勾「Build Android」、推 `v*` tag | `build.cfg` 有 android 時：Android job 建 debug APK（保留 3 天）；有 keystore secrets 時另外建 release APK，tag 時附在 Release。見下面「CI 的 Android」 |
@@ -254,6 +255,26 @@ git tag 是唯一來源（`v0.4.2`）：
 - 失敗時 log 會有 `::error::` 註記；匯出失敗會印出 Godot 輸出的最後 30 行；匯入失敗會印出匯入輸出。
 - 只有手機目標的專案（MobileTest）：桌面的 build job 會印「這次不建任何平台，略過（不是失敗）：android, ios 是手機目標…」，不算失敗（`--no-mobile --if-configured`）。
 - **artifact 上傳失敗只警告、不讓建置失敗**：所有 `upload-artifact` 步驟都是 `continue-on-error: true`，失敗時下一步印 `::warning::`（成品其實有建出來，常見原因是帳號的 artifact 儲存配額用完）。原因：GitHub 的額度（分鐘數、artifact 儲存）用完時，CI 不該因為「存不了成品」變紅、蓋掉真正的建置結果。**本機建置（`./build.ps1`）才是主要驗收迴路**，CI 只是額外確認；建不出成品（匯出失敗、APK 沒產生）照樣失敗。
+
+### 推上 main 不跑 CI（`[ci] run_on_main_push`）
+
+私人 repo 想把 Actions 分鐘數只留給發版與成品時（例：ElementPath），在 `build.cfg` 關掉：
+
+```ini
+[ci]
+run_on_main_push=false
+```
+
+然後重新產生 workflow，兩個檔案一起 commit：
+
+```
+godot --headless --path . -s res://addons/build_kit/tools/install.gd -- --workflow
+```
+
+- 關掉後推上 main 不啟動任何 job；推 `v*` tag 與手動執行照舊跑測試與建置。測試改成 push 前在本機跑（`./build.ps1` 或 `-TestsOnly`）。
+- 設定只在 `build.cfg`：`install.gd` 照它產生 `build_kit.yml`（第一次安裝、`--workflow`），所以**不要直接把 `templates/ci.yml` 複製過去**、也不要手改 `build_kit.yml`。`--force` 會先用樣板蓋掉 `build.cfg`，開關回到 true（本來就不要用 `--force` 升級）。
+- `-Check` 與每次建置前比對兩者：`build.cfg` 和 `build_kit.yml` 不一致（例如改了開關沒重新產生，或照舊複製了樣板）就失敗並給上面那行指令。沒有 `build_kit.yml` 的專案不檢查。
+- 開關不在 workflow 裡讀 `build.cfg`，見 [ADR-0009](docs/adr/0009-workflow-generated-from-build-cfg.md)。
 
 ### CI 的 Android
 
@@ -321,7 +342,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 只建 Web／Windows 的專案（godot-template 或 0.1.x 起的舊專案）要加 android／ios 時，照順序做；細節在 GodotToolBox 的 `sop/mobile_export/`（§2 專案設定、§4.1 升級）。
 
-1. **更新套件**（編輯器關著、在專案根目錄）：整個 `addons/build_kit/` 刪掉再從 GodotToolBox 複製（避免留下舊檔），`templates/` 裡的 `build.ps1`、`build.sh` 覆蓋到專案根目錄，`ci.yml` → `.github/workflows/build_kit.yml`、`setup-godot.yml` → `.github/actions/setup-godot/action.yml`。`build.sh` 第一次進 git 時 `git add build.sh` 後 `git update-index --chmod=+x build.sh`（`git ls-files -s build.sh` 要是 `100755`，否則 Mac 拒絕執行）。**不要**用 `install.gd -- --force`（會蓋掉 `build.cfg`）。專案改過 `build_kit.yml` 的話先看 diff。
+1. **更新套件**（編輯器關著、在專案根目錄）：整個 `addons/build_kit/` 刪掉再從 GodotToolBox 複製（避免留下舊檔），`templates/` 裡的 `build.ps1`、`build.sh` 覆蓋到專案根目錄，`setup-godot.yml` → `.github/actions/setup-godot/action.yml`，`.github/workflows/build_kit.yml` 用 `install.gd -- --workflow` 重新產生（照 `build.cfg`；0.8.2 以前是直接複製 `ci.yml`）。`build.sh` 第一次進 git 時 `git add build.sh` 後 `git update-index --chmod=+x build.sh`（`git ls-files -s build.sh` 要是 `100755`，否則 Mac 拒絕執行）。**不要**用 `install.gd -- --force`（會蓋掉 `build.cfg`）。專案改過 `build_kit.yml` 的話先看 diff。
 2. **App 識別碼**：`com.<github帳號>.<專案名小寫>`，Android 的 `package/unique_name` 與 iOS 的 `application/bundle_identifier` 用同一個（例：`com.curtislo226.kingsball`）。編輯器預設的 `com.example.$genname` 會被 `-Check` 擋。
 3. **專案設定**：`rendering/textures/vram_compression/import_etc2_astc=true`（手機目標必須開，`-Check` 會擋），之後 `--headless --path . --import` 重新匯入、有變動的 `.import` 要 commit；方向 `display/window/handheld/orientation`（選一個方向並鎖住：橫式 `4`、直式 `5`）。
 4. **Android preset**：編輯器「專案 → 匯出 → 新增 → Android」，名稱和 `[presets] android` 一樣（`Android`）。要改：`package/unique_name`（App 識別碼）、`package/name`（遊戲名）、`gradle_build/use_gradle_build=false`、architectures `arm64-v8a`＋`x86_64`、`screen/immersive_mode=true`、App 圖示。存檔時 Godot 會順便改到其他 preset，一起 commit。**iOS preset 由 Mac Agent 在 Mac 上加**（`docs/mac_agent_handoff.md`），Windows 這邊不用先有。
@@ -346,6 +367,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.8.2 → 0.9.0**（推上 main 可以不跑 CI、同一個 commit 重建時取代舊建置）：複製整個 `addons/build_kit/`，然後**用 `install.gd -- --workflow` 重新產生 `.github/workflows/build_kit.yml`**（不要再直接複製 `templates/ci.yml`；沒有 `[ci]` 的 `build.cfg` 照舊推上 main 跑測試，產生出來的內容和樣板一樣）。要推上 main 不跑 CI 的專案在 `build.cfg` 加 `[ci] run_on_main_push=false` 再產生一次（見「推上 main 不跑 CI」）。`build.ps1`、`build.sh` 不用動。
 - **0.8.1 → 0.8.2**（GUT 略過的測試檔算失敗）：複製整個 `addons/build_kit/`，`build.cfg`、`build.ps1`、`build.sh`、yml 都不用動。之後驗收用 `./build.ps1 -TestsOnly`，不要直接跑 GUT；自己寫過「逐一 load 測試檔」守護測試的專案可以評估拿掉。
 - **0.8.0 → 0.8.1**（成品等使用者明說才建）：`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`（只換 yml 也行，`addons/build_kit/` 其他檔案的行為沒變）。`build.cfg`、`build.ps1`、`build.sh` 不用動。專案自己的 workflow 照同一個原則改：推上 main 只跑檢查、建置與長時間的驗證改成手動執行。
 - **0.7.1 → 0.8.0**（`-Check` 提醒落後）：整個 `addons/build_kit/` 換掉（多了 `build_changelog.gd`）。`build.ps1`、`build.sh`、CI 的 yml、`build.cfg` 不用動。

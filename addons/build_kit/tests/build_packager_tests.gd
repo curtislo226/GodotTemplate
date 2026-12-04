@@ -54,6 +54,23 @@ func _test_packager() -> void:
 	_check(BuildPackager.prune(builds, 2) == PackedStringArray(["old"]) and DirAccess.dir_exists_absolute(builds.path_join("new"))
 		and DirAccess.dir_exists_absolute(builds.path_join("mid")), "只留最新的 2 次建置")
 	_check(DirAccess.dir_exists_absolute(builds.path_join("ElementPath_20261116_ver0.1_web")), "不是 build_kit 建的資料夾（沒有 build_info.json）不碰")
+	_test_prune_same_commit()
+
+
+func _test_prune_same_commit() -> void:
+	var builds: String = _dir.path_join("same_commit")
+	_write(builds.path_join("hand_made").path_join("index.html"), "自己放的")
+	var built: Array[Array] = [["0.4.2-dev.7_aaaaaaa", "aaaaaaa", false], ["0.4.2-dev.7_aaaaaaa-debug", "aaaaaaa", true],
+		["0.4.2-dev.8_bbbbbbb", "bbbbbbb", false], ["0.4.2-dev.8_bbbbbbb.dirty", "bbbbbbb", false]]
+	for entry: Array in built:
+		_write(builds.path_join(entry[0]).path_join("build_info.json"), JSON.stringify({"commit": entry[1], "debug": entry[2]}))
+	_check(BuildPackager.prune(builds, 5, "0.4.2-dev.8_bbbbbbb.dirty") == PackedStringArray(["0.4.2-dev.8_bbbbbbb"]),
+		"同一個 commit 重建（含 .dirty）：取代這個 commit 的舊建置，只留剛建的那份")
+	_check(DirAccess.dir_exists_absolute(builds.path_join("0.4.2-dev.7_aaaaaaa")) and DirAccess.dir_exists_absolute(builds.path_join("0.4.2-dev.7_aaaaaaa-debug"))
+		and DirAccess.dir_exists_absolute(builds.path_join("hand_made")), "別的 commit、沒有 build_info.json 的資料夾不動")
+	_write(builds.path_join("0.4.2-dev.7_aaaaaaa.dirty").path_join("build_info.json"), JSON.stringify({"commit": "aaaaaaa", "debug": false}))
+	_check(BuildPackager.prune(builds, 5, "0.4.2-dev.7_aaaaaaa.dirty") == PackedStringArray(["0.4.2-dev.7_aaaaaaa"]),
+		"debug 建置分開算：重建一般版不刪同一個 commit 的 -debug")
 
 
 func _test_installer() -> void:
@@ -79,6 +96,28 @@ func _test_installer() -> void:
 	for byte: int in ps1:
 		ascii = ascii and byte < 128
 	_check(ascii, "build.ps1 只有 ASCII（PowerShell 5.1 才讀得對）")
+	_test_installer_workflow()
+
+
+func _test_installer_workflow() -> void:
+	var root: String = _dir.path_join("ci_project")
+	var workflow: String = root.path_join(".github/workflows/build_kit.yml")
+	BuildInstaller.install(root, "Game", "4.8-dev6")
+	_check(_runs_on_main_push(workflow), "預設的 workflow：推上 main、推 v* tag、手動執行都會跑")
+	var cfg: String = root.path_join("build.cfg")
+	_write(cfg, FileAccess.get_file_as_string(cfg).replace("run_on_main_push=true", "run_on_main_push=false"))
+	var done: String = BuildInstaller.install_workflow(root)
+	var text: String = FileAccess.get_file_as_string(workflow)
+	_check(not _runs_on_main_push(workflow) and text.contains("tags: [\"v*\"]") and text.contains("workflow_dispatch:") and done.contains("build_kit.yml"),
+		"install_workflow：[ci] run_on_main_push=false 時推上 main 不跑，推 v* tag 與手動執行照舊")
+	_check(FileAccess.get_file_as_string(cfg).contains("run_on_main_push=false"), "install_workflow 只重寫 workflow，build.cfg 不動")
+	DirAccess.remove_absolute(workflow)
+	BuildInstaller.install(root, "Game", "4.8-dev6")
+	_check(not _runs_on_main_push(workflow), "重新安裝 workflow 時照 build.cfg 的開關產生（設定只在 build.cfg）")
+
+
+func _runs_on_main_push(workflow: String) -> bool:
+	return RegEx.create_from_string(r"(?m)^\s+branches:\s*\[\s*main\s*\]").search(FileAccess.get_file_as_string(workflow)) != null
 
 
 ## zip 中央目錄裡某個檔案的 unix 權限（external attributes 的高 16 位）；找不到時 -1。

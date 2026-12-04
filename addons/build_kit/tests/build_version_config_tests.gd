@@ -60,6 +60,11 @@ func _test_config() -> void:
 	_check(mobile_only.select(PackedStringArray(["web"]), true, true).is_empty() and mobile_only.select(PackedStringArray(), true, false).is_empty(),
 		"select：只有手機目標的專案在 CI 的桌面建置 → 沒有要建的（build.gd 略過、不算失敗）")
 	_check(BuildConfig.load_from(_dir.path_join("nothing.cfg")).problems()[0].contains("讀不到"), "沒有 build.cfg")
+	var no_ci_section: String = RegEx.create_from_string(r"(?s)\[ci\].*?(?=\n\[)").sub(FileAccess.get_file_as_string(_dir.path_join("build.cfg")), "")
+	_write(_dir.path_join("build.cfg"), no_ci_section)
+	_check(config.run_on_main_push and BuildConfig.load_from(_dir.path_join("build.cfg")).run_on_main_push
+		and not _config({"run_on_main_push": "false"}).run_on_main_push,
+		"[ci] run_on_main_push：樣板與沒有 [ci] 的舊 build.cfg 都是推上 main 跑測試；設 false 就不跑")
 	_check(_config({"prune_dirs": "PackedStringArray(\"assets/\", \"res://ui/\", \"/art\")"}).prune_dirs == PackedStringArray(["res://assets", "res://ui", "res://art"]),
 		"prune_dirs 寫相對路徑也從專案根目錄算（assets/ → res://assets）")
 	_check(config.fixed_excludes().has("addons/build_kit/tools/*") and config.fixed_excludes().has("addons/gut/*"),

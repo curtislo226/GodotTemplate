@@ -1,6 +1,7 @@
-# build_kit：測試與建置（由 tools/install.gd 複製到 .github/workflows/build_kit.yml）。
+# build_kit：測試與建置（由 tools/install.gd 照 build.cfg 產生到 .github/workflows/build_kit.yml；不要手改、不要直接複製樣板，
+#   改 build.cfg 後跑 install.gd -- --workflow，見 addons/build_kit/docs/adr/0009）。
 #   成品只在使用者明說要的時候建（GodotToolBox 的 docs/adr/0007）：
-#   推上 main：只跑測試（其他分支、PR 不跑，開 PR 前在本機跑 ./build.ps1）
+#   推上 main：只跑測試（build.cfg 的 [ci] run_on_main_push=false 時不跑；其他分支、PR 不跑，開 PR 前在本機跑 ./build.ps1）
 #   手動執行（gh workflow run build_kit.yml）：先跑測試，再匯出 build.cfg 所有桌面平台，成品保留 3 天
 #   打 v* tag：正式建置、建立 GitHub Release；build.cfg 有 [itch] target 且設了 BUTLER_API_KEY 時上傳 itch.io
 #   Android（build.cfg 的 targets 有 android）：只在手動執行勾「Build Android」或打 v* tag 時建。

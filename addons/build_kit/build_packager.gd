@@ -52,20 +52,36 @@ static func files_in(dir: String) -> PackedStringArray:
 	return found
 
 
-## builds_dir 底下有 build_info.json 的資料夾只留最新的 keep 個，回傳刪掉的名稱；其他資料夾不碰。
-static func prune(builds_dir: String, keep: int) -> PackedStringArray:
+## builds_dir 底下有 build_info.json 的資料夾：和 latest（剛建的資料夾名稱）同 commit、同 debug 的只留 latest，總共留最新的 keep 個；回傳刪掉的名稱，其他資料夾不碰。
+static func prune(builds_dir: String, keep: int, latest: String = "") -> PackedStringArray:
 	var dirs: Array[Dictionary] = []
 	for sub: String in _list(builds_dir, true):
 		var full: String = builds_dir.path_join(sub)
 		if FileAccess.file_exists(full.path_join("build_info.json")):
-			dirs.append({"name": sub, "time": _newest_time(full)})
-	dirs.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["time"]) > int(b["time"]))
+			dirs.append({"name": sub, "time": _newest_time(full), "kind": _build_kind(full)})
 	var removed: PackedStringArray = PackedStringArray()
+	var latest_kind: String = _build_kind(builds_dir.path_join(latest)) if not latest.is_empty() else ""
+	if not latest_kind.is_empty():
+		for dir: Dictionary in dirs.filter(func(d: Dictionary) -> bool: return d["kind"] == latest_kind and d["name"] != latest):
+			remove_tree(builds_dir.path_join(dir["name"]))
+			removed.append(dir["name"])
+			dirs.erase(dir)
+	dirs.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["time"]) > int(b["time"]))
 	for index: int in range(keep, dirs.size()):
 		var name: String = dirs[index]["name"]
 		remove_tree(builds_dir.path_join(name))
 		removed.append(name)
 	return removed
+
+
+## 同一份建置的識別：「commit:debug」；build_info.json 讀不到 commit 時空字串（不和別的建置比）。
+static func _build_kind(build_dir: String) -> String:
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(build_dir.path_join("build_info.json"))) != OK or not json.data is Dictionary:
+		return ""
+	var info: Dictionary = json.data
+	var commit: String = String(info.get("commit", ""))
+	return "" if commit.is_empty() else "%s:%s" % [commit, bool(info.get("debug", false))]
 
 
 static func remove_tree(dir: String) -> void:
