@@ -14,6 +14,20 @@
   3. Domain 類別不加 N，不可以引用 N 類別或 Node；依賴只有 Presentation → Domain。
   4. GodotToolBox 套件內的類別維持套件前綴（`Loc…`、`Spr…`），不加 N。
 
+## 註解
+
+`.gd` 零註解，`#`、`##` 都不寫（GodotToolBox ADR-0009）。`tests/contracts/test_no_comments.gd` 掃 `scripts/`，字串裡的 `#` 與 `#region`／`#endregion` 不算。原本想寫的改放到：
+
+| 原本想寫的 | 改放到 |
+|---|---|
+| 契約 | 命名與型別 |
+| 後果警告 | 函式名，或所在目錄的 CLAUDE.md |
+| regex、格式字串 | 有名字的常數 |
+| Godot 怪行為 | 所在目錄的 CLAUDE.md＋ADR |
+
+- 測試因為註解失敗時，先做 code review：註解代表程式或文件不夠清楚，改名、拆函式，或寫進所在目錄的 CLAUDE.md、ADR，不要只刪註解。
+- 例外清單 `tests/contracts/comment_exceptions.txt` **只有使用者能加**：一行一筆 `路徑 | 行內容的開頭 | 使用者要求的原因`（例 `res://scripts/domain/x.gd | # 保留 | 使用者要求`）。
+
 ## 規則
 
 - 名詞見 `CONTEXT.md`：用表裡的詞、不用「別說」；新概念先寫進 `CONTEXT.md` 再命名。目錄的規則寫在那個目錄的 `CLAUDE.md`（用到才建），重大決策寫 `docs/adr/`；分工見 `docs/agents/domain.md`。
