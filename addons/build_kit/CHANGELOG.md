@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
+
+### Changed
+
+- `tap_node` 找不到快照時的訊息與 README「用節點名稱點」改成 capture_kit 0.3 的時機（啟動後畫面穩定就印一份、點擊後等畫面穩定才印）。
+- 沒指定平台（建 `build.cfg` 全部 targets）的 release 建置與 `-Check`，沒設 release keystore 環境變數（`GODOT_ANDROID_KEYSTORE_RELEASE_PATH`／`_USER`／`_PASSWORD`）時略過 android、印一行說明缺哪幾個變數與 SOP `sop/mobile_export`「簽章（keystore）」，其他平台照建、結果通過（和 CI 沒有 keystore secrets 時一樣）。明確指定 `-Target android` 的 release 建置照舊失敗；有設 keystore 或 `-DebugBuild` 時不變。工具鏈多了 `BuildToolchain.skip_reason(debug)`。
+
+### 下游要做的事
+
+- KingsBall、MobileTest：升級 build_kit 後 `./build.ps1 -Check` 就會通過，不用改 `build.cfg`（targets 保留 android）。
+
 ## [0.9.0] - 2026-12-04
 
 ### Added

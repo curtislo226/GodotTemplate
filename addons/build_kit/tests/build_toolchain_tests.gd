@@ -34,10 +34,15 @@ func _test_android() -> void:
 	_write(root.path_join("templates/android_release.apk"), "")
 	all = "\n".join(machine.problems(false))
 	_check(all.contains("GODOT_ANDROID_KEYSTORE_RELEASE_PATH"), "release 沒設 keystore 環境變數 → 明確失敗，說要設哪些")
+	var skip: String = machine.skip_reason(false)
+	_check(skip.contains("GODOT_ANDROID_KEYSTORE_RELEASE_PATH") and skip.contains("GODOT_ANDROID_KEYSTORE_RELEASE_USER")
+		and skip.contains("GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD") and skip.contains("sop/mobile_export") and skip.contains("簽章（keystore）"),
+		"沒指定平台的 release 建置、沒設 keystore → 略過 android，說缺哪三個變數、指向 SOP「簽章（keystore）」：%s" % skip)
+	_check(machine.skip_reason(true).is_empty(), "debug 建置不需要 release keystore → 不略過")
 	_write(root.path_join("release.keystore"), "")
 	machine.env = {"GODOT_ANDROID_KEYSTORE_RELEASE_PATH": root.path_join("release.keystore"),
 		"GODOT_ANDROID_KEYSTORE_RELEASE_USER": "me", "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD": "x"}
-	_check(machine.problems(false).is_empty(), "release keystore 從環境變數讀（不進 repo）")
+	_check(machine.problems(false).is_empty() and machine.skip_reason(false).is_empty(), "release keystore 從環境變數讀（不進 repo）；設好了就不略過")
 	machine = _android_machine()
 	machine.sdk_packages = PackedStringArray(["build-tools;36.1.0", "platforms;android-36"])
 	_write(root.path_join("sdk/platforms/android-36/android.jar"), "")
@@ -59,8 +64,10 @@ func _test_ios() -> void:
 	print("[BuildIos]")
 	var windows: BuildIos = _ios_machine("Windows")
 	var all: String = "\n".join(windows.problems(true))
-	_check(not windows.available_here() and all.contains("iOS 建置機") and all.contains("mac_agent_handoff"),
-		"在 Windows 上：不能建，明確說要到 iOS 建置機（Mac）上做，指向交接文件")
+	_check(not windows.available_here() and all.contains("iOS 建置機") and all.contains("mac_agent_handoff")
+		and windows.skip_reason(true).contains("iOS 建置機"),
+		"在 Windows 上：不能建（沒指定平台時略過），明確說要到 iOS 建置機（Mac）上做，指向交接文件")
+	_check(_ios_machine().skip_reason(false).is_empty(), "Mac 上：不略過 ios")
 	_check(_ios_machine().available_here() and _ios_machine().problems(true).is_empty(), "Mac、有 iOS 匯出模板、有 Xcode → 可以建")
 	var mac: BuildIos = _ios_machine()
 	DirAccess.remove_absolute(_dir.path_join("ios/templates/ios.zip"))

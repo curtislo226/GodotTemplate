@@ -11,7 +11,7 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildExclusions` | 匯出排除清單：固定樣式＋`prune_dirs` 裡沒被出貨內容引用的檔案 |
 | `BuildPresets` | 檢查 `export_presets.cfg`（preset 存在、平台、Web 不開執行緒與 GDExtension、Android 不開 Gradle build、iOS 只匯出 Xcode 專案且有 Team ID、macOS 是 universal 且有簽章、App 識別碼不是預設值、手機目標的專案開了 ETC2/ASTC）；備份後寫入排除清單與版本、還原；`recover()` 處理上次沒還原的 |
 | `BuildToolchain` | 手機目標的工具鏈介面：`available_here()`、`problems(debug)`、`export_file()`、`expected_outputs()`、`artifact_extension()`、`failure_hint()`。`BuildPipeline.toolchains`（平台 → 工具鏈）只透過它使用 |
-| `BuildAndroid` | 這台機器能不能建 APK：android 匯出模板、Android SDK、JDK（17 以上）、debug keystore／release keystore 環境變數；缺什麼就說什麼與 SOP 段落。讀 Godot 的 editor settings（沒有那一項時用 `ANDROID_HOME`、`JAVA_HOME`，和 Godot 一樣） |
+| `BuildAndroid` | 這台機器能不能建 APK：android 匯出模板、Android SDK、JDK（17 以上）、debug keystore／release keystore 環境變數；缺什麼就說什麼與 SOP 段落；release 沒設 keystore 時，沒指定平台的建置略過 android（`skip_reason()`）。讀 Godot 的 editor settings（沒有那一項時用 `ANDROID_HOME`、`JAVA_HOME`，和 Godot 一樣） |
 | `BuildIos` | 只在 macOS 上能建（其他系統明確拒絕、指向交接文件）：iOS 匯出模板、Xcode；`xcodebuild_args()` 組建到 iPhone 的參數 |
 | `BuildDevice` | 本機 Android 裝置測試：選裝置（`adb devices`）、`adb install -r`、照 `build.cfg` 的 `[device_test] steps` 操作 App（`launch`、`wait`、`wait_log`、`force_stop`、`home`、`clear_data`、`tap`、`tap_node`、`swipe`）、讀 logcat（tag `godot`）用 `BuildTestVerdict` 判定。adb 呼叫都經過 `BuildProcess`（測試換成假的） |
 | `BuildProcess` | 執行子程序：`run(程式, 參數, 逾時)` → `Outcome`（`code`、`text`、`timed_out`）；逾時就砍掉、stdout／stderr 輪流讀、UTF-8 解（Windows 中文不亂碼）。`start_daemon()` 帶起常駐程序（adb server）不讓 console 版 Godot 等它；`sleep()`、`now()` 是時鐘。建置前的測試、匯出、裝置測試的 adb、GodotToolBox 的測試總管都走它；`BuildPipeline.runner` 換成假的就能測整條建置（假匯出在暫存資料夾產生檔案）（ADR-0008） |
@@ -120,7 +120,7 @@ sha256="…"
 | | debug（`-DebugBuild`） | release |
 |---|---|---|
 | keystore | Godot 的 debug keystore（editor settings 的 `export/android/debug_keystore`，或 `GODOT_ANDROID_KEYSTORE_DEBUG_PATH`） | 你自己的：環境變數 `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`、`_USER`、`_PASSWORD`（Godot 本身就認這三個） |
-| 沒有時 | `-Check`／建置一開始就失敗並說明 | 同左；**密碼不寫進 repo**，CI 用 GitHub secrets（使用者自己設定） |
+| 沒有時 | `-Check`／建置一開始就失敗並說明 | 沒指定平台（建 `build.cfg` 全部 targets）時**略過 android**、印一行說缺哪幾個變數與 SOP「簽章（keystore）」，其他平台照建、結果通過（和 CI 沒有 keystore secrets 時一樣）；明確 `-Target android` 才失敗。**密碼不寫進 repo**，CI 用 GitHub secrets（使用者自己設定） |
 
 - `version/name` 寫入版本字串、`version/code`（versionCode）＝ major×10⁷＋minor×10⁵＋patch×10³＋tag 之後的 commit 數，新版一定比舊版大（minor、patch 最多 99，commit 數最多 999）。
 - 建置前 `BuildAndroid` 先檢查：android 匯出模板、Android SDK 路徑、JDK（17 以上；PATH 上的 JDK 8 不能用）、keystore、ETC2/ASTC。**SDK 裡要哪一版 build-tools／platform 由 Godot 自己檢查**（4.8-dev6 要 `build-tools;36.1.0` 與 `platforms;android-36`），匯出失敗時看印出的 Godot 輸出與 SOP「已知問題」。
@@ -173,8 +173,8 @@ steps=PackedStringArray("clear_data", "launch", "wait_log:通過,120", "tap:0.5,
 
 - **App 這邊**：debug 建置、掛 capture_kit 的 `CapSnapshot` autoload（capture_kit README「畫面快照」；`build.cfg` 的 `exclude` 要留下 `addons/capture_kit/snapshot/`）。build_kit 不依賴 capture_kit：格式由 build_kit 自己解析（`BuildDevice.snapshot_nodes()`），對應 **capture_kit 0.2.x** 的「畫面快照的格式」；capture_kit 改格式（升 minor）時 `build_device_tests.gd` 裡照它 README 範例寫的樣本要跟著改，build_kit 也要升版。
 - 名稱是快照裡的名稱（Node 的 `name`，空白換成 `_`）；自動產生的名字（`@Button@15`）不穩定，在場景裡取名。
-- 只看**上一次 `launch` 之後**印的快照（`force_stop` 後重開時，舊的那份座標可能已經不對）；沒有 `launch` 時看整段測試。快照是點擊放開、換場景後 2 幀才印：**連續兩個 `tap_node` 中間放 `wait:1`**，否則第二步看到的還是前一個畫面。
-- 那一步失敗（不點）的情況：還沒有快照（App 沒掛 autoload、release 建置、或剛啟動還沒印——GodotToolBox#71 修好之前，capture_kit 啟動後的第一個場景不會自動印，要先 `tap` 一下空白處再 `wait:1`）、快照裡沒有這個名稱（訊息列出有哪些）、同名的有好幾個、節點是 `disabled`。
+- 只看**上一次 `launch` 之後**印的快照（`force_stop` 後重開時，舊的那份座標可能已經不對）；沒有 `launch` 時看整段測試。快照在點擊放開、換場景後等畫面穩定才印（capture_kit 0.3 起：約 0.25 秒，畫面一直在變時最多 3 秒）：**連續兩個 `tap_node` 中間放 `wait:1`**，否則第二步看到的還是前一個畫面。
+- 那一步失敗（不點）的情況：還沒有快照（App 沒掛 autoload、release 建置、或剛啟動還沒印——`launch` 後先 `wait:1`；capture_kit 0.2.x 啟動後不會自動印，要先 `tap` 一下空白處再 `wait:1`）、快照裡沒有這個名稱（訊息列出有哪些）、同名的有好幾個、節點是 `disabled`。
 - 快照的像素是**視窗像素**；`screen/immersive_mode=true`（全螢幕）時就是螢幕像素，直接用 `input tap`；畫面被 stretch、有黑邊時快照已換算。不是全螢幕（狀態列、瀏海讓視窗不從左上角開始）時會偏一段，build_kit 不補償。
 - adb server 被重啟（例如別的工具用了不同版本的 adb）時裝置會短暫 `offline`：選裝置時會等最多 30 秒；建置期間被重啟就在選裝置那步等。還是失敗就 `adb wait-for-device` 後再跑一次。
 
@@ -363,10 +363,11 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
    ios=""
    ```
    要本機裝置測試時再加 `[device_test]`（見上面「本機裝置測試」）。`[presets]`／`[itch]` 的 android、ios 先寫著沒關係——只有列在 `targets` 的平台才會檢查 preset；**preset 還沒做好就不要先把 android 加進 `targets`**，否則 `./build.ps1` 會失敗（godot-template 就是這樣：段落寫好、`targets` 維持 web、windows）。
-6. **檢查與建置**：`./build.ps1 -Target android -DebugBuild -Check` → `./build.ps1 -Target android -DebugBuild` → 裝到模擬器（或 `-DeviceTest`）。加了 android 之後，不加 `-DebugBuild` 的 `./build.ps1`／`-Check` 會因為沒有 release keystore 失敗；桌面版用 `-Target web`／`-Target windows`。工具鏈（SDK、JDK、debug keystore、模擬器）沒裝時 `-Check` 會說缺什麼、指向 SOP 哪一段。
+6. **檢查與建置**：`./build.ps1 -Target android -DebugBuild -Check` → `./build.ps1 -Target android -DebugBuild` → 裝到模擬器（或 `-DeviceTest`）。加了 android 之後，沒設 release keystore 環境變數時，不加 `-DebugBuild` 的 `./build.ps1`／`-Check` 會略過 android 並說明、其他平台照建；要 release APK 時設好 keystore 再 `./build.ps1 -Target android`（沒設就失敗）。工具鏈（SDK、JDK、debug keystore、模擬器）沒裝時 `-Check` 會說缺什麼、指向 SOP 哪一段。
 
 ### 各版本
 
+- **0.9.0 → 0.10.0**（沒有 release keystore 時預設建置略過 android）：複製整個 `addons/build_kit/`，`build.cfg`（targets 保留 android，CI 的 Android job 讀它）、`build.ps1`、`build.sh`、yml 都不用動。之後沒設 release keystore 的 `./build.ps1 -Check`、`./build.ps1` 就會通過（略過 android 並印一行說明）。
 - **0.8.2 → 0.9.0**（推上 main 可以不跑 CI、同一個 commit 重建時取代舊建置）：複製整個 `addons/build_kit/`，然後**用 `install.gd -- --workflow` 重新產生 `.github/workflows/build_kit.yml`**（不要再直接複製 `templates/ci.yml`；沒有 `[ci]` 的 `build.cfg` 照舊推上 main 跑測試，產生出來的內容和樣板一樣）。要推上 main 不跑 CI 的專案在 `build.cfg` 加 `[ci] run_on_main_push=false` 再產生一次（見「推上 main 不跑 CI」）。`build.ps1`、`build.sh` 不用動。
 - **0.8.1 → 0.8.2**（GUT 略過的測試檔算失敗）：複製整個 `addons/build_kit/`，`build.cfg`、`build.ps1`、`build.sh`、yml 都不用動。之後驗收用 `./build.ps1 -TestsOnly`，不要直接跑 GUT；自己寫過「逐一 load 測試檔」守護測試的專案可以評估拿掉。
 - **0.8.0 → 0.8.1**（成品等使用者明說才建）：`templates/ci.yml` 覆蓋 `.github/workflows/build_kit.yml`（只換 yml 也行，`addons/build_kit/` 其他檔案的行為沒變）。`build.cfg`、`build.ps1`、`build.sh` 不用動。專案自己的 workflow 照同一個原則改：推上 main 只跑檢查、建置與長時間的驗證改成手動執行。

@@ -291,7 +291,7 @@ func _tap_node(node_name: String) -> String:
 	var log: String = _new_log()
 	if not log.contains(SNAPSHOT_END):
 		return ("App 從上一次 launch 之後沒有印畫面快照（%s）：遊戲要掛 capture_kit 的 CapSnapshot autoload、用 debug 建置；"
-			+ "剛啟動時還沒有快照，前面先 tap 一下空白處再 wait:1") % SNAPSHOT_BEGIN
+			+ "capture_kit 0.3.0 以前啟動後不會自動印，前面先 tap 一下空白處再 wait:1（或升級 capture_kit）") % SNAPSHOT_BEGIN
 	var nodes: Array[Dictionary] = snapshot_nodes(log)
 	var matches: Array[Dictionary] = nodes.filter(func(node: Dictionary) -> bool: return node.name == node_name)
 	if matches.is_empty():

@@ -44,10 +44,10 @@ func _init(config: BuildConfig) -> void:
 	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
-## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈（沒指定 targets 時略過這台機器建不了的目標），並提醒比上游舊的套件（不影響結果）。
+## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈（沒指定 targets 時略過這台機器建不了、release 沒有 keystore 的目標），並提醒比上游舊的套件（不影響結果）。
 func check(targets: PackedStringArray = PackedStringArray(), debug: bool = false) -> Result:
 	_begin()
-	_check_into(_resolve(targets), debug)
+	_check_into(_resolve(targets, debug), debug)
 	for line: String in BuildChangelog.upstream_reminders(_project):
 		_say(line)
 	if _result.ok:
@@ -69,7 +69,7 @@ func test() -> Result:
 
 func build(targets: PackedStringArray = PackedStringArray(), debug: bool = false, run_tests: bool = true) -> Result:
 	_begin()
-	var wanted: PackedStringArray = _resolve(targets)
+	var wanted: PackedStringArray = _resolve(targets, debug)
 	if not _check_into(wanted, debug):
 		return _result
 	if run_tests and not _test_into():
@@ -156,16 +156,17 @@ static func artifact_file(project_name: String, version_file: String, target: St
 	return "%s-%s-%s.%s" % [project_name, version_file, target, extension]
 
 
-## 要建的平台：指定的照用；沒指定時用 build.cfg 的，略過這台機器建不了的。
-func _resolve(targets: PackedStringArray) -> PackedStringArray:
+## 要建的平台：指定的照用；沒指定時用 build.cfg 的，略過工具鏈說要略過的（這台機器建不了、release 沒有 keystore）。
+func _resolve(targets: PackedStringArray, debug: bool) -> PackedStringArray:
 	if not targets.is_empty():
 		return targets
 	var wanted: PackedStringArray = PackedStringArray()
 	for target: String in _config.targets:
-		if toolchains.has(target) and not (toolchains[target] as BuildToolchain).available_here():
-			_say("略過 %s（這台機器建不了：%s）" % [target, (toolchains[target] as BuildToolchain).problems(false)[0]])
-		else:
+		var reason: String = (toolchains[target] as BuildToolchain).skip_reason(debug) if toolchains.has(target) else ""
+		if reason.is_empty():
 			wanted.append(target)
+		else:
+			_say("略過 %s（%s）" % [target, reason])
 	return wanted
 
 

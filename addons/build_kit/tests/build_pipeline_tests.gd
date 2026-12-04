@@ -96,6 +96,16 @@ func _test_pipeline() -> void:
 	pipeline.toolchains = {"ios": _ios_machine("Windows")}
 	result = pipeline.check()
 	_check(not result.ok and "\n".join(result.lines).contains("沒有"), "check：略過之後沒有平台可以建 → 失敗")
+	pipeline = BuildPipeline.new(_config({"targets": "PackedStringArray(\"web\", \"android\")"}))
+	pipeline.toolchains = {"android": _android_machine(), "ios": _ios_machine("Windows")}
+	result = pipeline.check()
+	var lines: String = "\n".join(result.lines)
+	_check(result.ok and lines.contains("略過 android") and lines.contains("GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD"),
+		"check：build.cfg 有 android、沒指定平台、release 沒設 keystore → 略過 android 並說明，結果 ok：%s" % lines)
+	result = pipeline.check(PackedStringArray(["android"]))
+	_check(not result.ok and "\n".join(result.lines).contains("GODOT_ANDROID_KEYSTORE_RELEASE_PATH"),
+		"check：明確指定 android 的 release、沒設 keystore → 照舊失敗（要上架時不能默默沒產物）")
+	_check(not "\n".join(pipeline.check(PackedStringArray(), true).lines).contains("略過 android"), "check：debug 不需要 release keystore → 不略過 android")
 	result = BuildPipeline.new(_config({"godot_version": "\"4.7-stable\""})).check()
 	_check(not result.ok and "\n".join(result.lines).contains("4.7-stable"), "check：正在跑的 Godot 和 build.cfg 不同")
 	_test_check_workflow_switch()
@@ -241,6 +251,12 @@ func _test_build() -> void:
 	out = result.outputs
 	_check(out.get("itch_pushes") == "%s\tme/demo:html5\n%s\tme/demo:mac" % [out.get("web_dir"), out.get("macos_zip")],
 		"itch：每行「路徑<Tab>user/game:channel」，web 推資料夾、macos 推打包好的 zip、channel 空的不推、手機目標不推：%s" % String(out.get("itch_pushes", "")).c_escape())
+
+	fake = FakeProcess.new().reply("--headless --path", [_fake_export])
+	result = _build_pipeline(fake).build(PackedStringArray(), false, false)
+	_check(result.ok and fake.count("--headless --path") == 4 and not result.outputs.has("android_apk")
+		and "\n".join(result.lines).contains("略過 android"),
+		"build：release、沒設 keystore、沒指定平台 → 略過 android，其他四個照建：%s" % result.lines[-1])
 
 	fake = FakeProcess.new().reply("--headless --path", [[0, "第一行\n找不到匯出模板"]])
 	result = _build_pipeline(fake).build(PackedStringArray(["web"]), false, false)

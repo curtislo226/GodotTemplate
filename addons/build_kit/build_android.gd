@@ -62,16 +62,22 @@ func problems(debug: bool) -> PackedStringArray:
 		if not FileAccess.file_exists(keystore):
 			found.append("debug keystore 不存在：%s（Godot 不會自己產生；用 JDK 的 keytool 建，見 %s「簽章（keystore）」）" % [keystore, SOP])
 	else:
-		var missing: PackedStringArray = PackedStringArray()
-		for key: String in RELEASE_ENV:
-			if String(env.get(key, "")).is_empty():
-				missing.append(key)
+		var missing: PackedStringArray = _missing_release_env()
 		if not missing.is_empty():
 			found.append("release 建置要用你自己的 keystore：設定環境變數 %s（密碼不進 repo；只是要裝到自己的手機就用 debug 建置）；見 %s「簽章（keystore）」"
 				% [", ".join(missing), SOP])
 		elif not FileAccess.file_exists(String(env["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"])):
 			found.append("GODOT_ANDROID_KEYSTORE_RELEASE_PATH 指到的 keystore 不存在：%s" % env["GODOT_ANDROID_KEYSTORE_RELEASE_PATH"])
 	return found
+
+
+## release 沒設 keystore 環境變數時略過（和 CI 沒有 keystore secrets 時一樣）；其他問題不略過，照 problems() 失敗。
+func skip_reason(debug: bool) -> String:
+	var missing: PackedStringArray = PackedStringArray() if debug else _missing_release_env()
+	if missing.is_empty():
+		return ""
+	return "沒有設定 release keystore 的環境變數 %s；要建 release APK 就設好它們再加 -Target android，debug APK 用 -DebugBuild；見 %s「簽章（keystore）」" \
+		% ["／".join(missing), SOP]
 
 
 ## <SDK>/platform-tools/adb 的路徑；找不到是 ""。
@@ -96,6 +102,14 @@ func artifact_extension() -> String:
 
 func failure_hint() -> String:
 	return "Android 的工具鏈問題（SDK 套件版本、JDK、keystore）見 %s「已知問題」" % SOP
+
+
+func _missing_release_env() -> PackedStringArray:
+	var missing: PackedStringArray = PackedStringArray()
+	for key: String in RELEASE_ENV:
+		if String(env.get(key, "")).is_empty():
+			missing.append(key)
+	return missing
 
 
 ## editor settings 的 android_sdk_path，沒有這一項時用 ANDROID_HOME、ANDROID_SDK_ROOT（和 Godot 一樣）。

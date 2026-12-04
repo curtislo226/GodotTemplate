@@ -10,6 +10,11 @@ func available_here() -> bool:
 	return true
 
 
+## 沒指定平台的建置要略過這個目標的原因（"" = 照建）；指定了平台就不問這個，照 problems() 失敗。
+func skip_reason(debug: bool) -> String:
+	return "" if available_here() else "這台機器建不了：%s" % problems(debug)[0]
+
+
 ## 問題（空 = 可以建）。debug：debug 建置或 release（決定要哪個 keystore／簽章）。
 func problems(_debug: bool) -> PackedStringArray:
 	return PackedStringArray()
