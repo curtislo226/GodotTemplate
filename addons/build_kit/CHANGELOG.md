@@ -5,6 +5,28 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-07
+
+### Added
+
+- 補齊 `.tscn`／`.tres` 缺的 uid（GodotToolBox#154，從 ElementPath 的 `tools/add_missing_uids.gd` 改寫）：`godot --headless --path . -s res://addons/build_kit/tools/uids.gd`，`-- --check` 只列出不改。只改那幾行文字、不載入也不重存資源；標頭的 uid 和編輯器存檔給的相同。被引用的檔案不存在時列成「斷掉的引用」、那行不動；專案還沒匯入時一個檔案都不改（ADR-0010）。新模組 `BuildUids`。
+- `-Check` 與建置前檢查缺 uid 與斷掉的引用：有就失敗，列出每一處，並給補齊的指令。
+- `build.cfg` 的 `[uids] skip`：要跳過的資料夾（沒寫 = `addons`：套件的 uid 在 GodotToolBox 補，下游改套件複本會和 `packages.cfg` 的雜湊對不上）；以 `.` 開頭、有 `.gdignore` 的資料夾一律跳過。格式錯時 `-Check` 擋。測試 252 → 288 項。
+
+### Changed
+
+- `BuildInfo.date()` 的說明拿掉範例日期，改寫格式 `YYYY-MM-DD`（語法閘門不讓註解寫日期，GodotToolBox 的 docs/adr/0009）。只改說明，行為不變。
+
+### Fixed
+
+- `tests/fixture` 的兩個 `.tres` 補上 uid。
+
+### 下游要做的事
+
+- 升級後先跑 `./build.ps1 -Check`：有缺 uid 的專案會失敗並列出每一處。跑一次 `godot --headless --path . -s res://addons/build_kit/tools/uids.gd` 補齊（每個檔案只動那一兩行），再 `-Check` 一次、commit。
+- 斷掉的引用（檔案不存在）工具不會改，自己修正那幾個場景。
+- ElementPath：換用套件版後刪掉自己的 `tools/add_missing_uids.gd`；要跳過的輸出資料夾寫進 `build.cfg` 的 `[uids] skip`（例 `PackedStringArray("addons", "dev_log")`；`build/` 有 `.gdignore`，本來就跳過）。
+
 ## [0.10.1] - 2026-12-04
 
 ### Fixed

@@ -18,7 +18,7 @@ static func commit() -> String:
 	return String(_value("commit", ""))
 
 
-## 建置日期（UTC，2026-11-18）
+## 建置日期（UTC，YYYY-MM-DD）
 static func date() -> String:
 	return String(_value("date", ""))
 

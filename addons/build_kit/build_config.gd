@@ -51,12 +51,15 @@ var run_on_main_push: bool = true
 var itch_target: String = ""
 ## 平台 → itch channel；某個平台的 channel 留空 = 那個平台不上傳
 var itch_channels: Dictionary = {"web": "html5", "windows": "windows", "macos": "mac", "android": "", "ios": ""}
+## 補齊與檢查 uid 時跳過的資料夾（res:// 開頭；[uids] skip，沒寫 = addons）
+var uid_skip: PackedStringArray = _res_dirs(BuildUids.DEFAULT_SKIP)
 
 ## build_kit 自己不出貨的部分，一律排除
 var kit_excludes: PackedStringArray = PackedStringArray(["addons/build_kit/tools/*", "addons/build_kit/templates/*", "addons/build_kit/tests/*"])
 
 var path: String = ""
 var _load_error: String = ""
+var _uid_skip_problem: String = ""
 
 
 static func load_from(cfg_path: String = PATH) -> BuildConfig:
@@ -87,6 +90,8 @@ static func load_from(cfg_path: String = PATH) -> BuildConfig:
 	config.device_steps = PackedStringArray(file.get_value("device_test", "steps", config.device_steps))
 	config.device_launch_args = PackedStringArray(file.get_value("device_test", "launch_args", config.device_launch_args))
 	config.device_timeout = float(file.get_value("device_test", "timeout", config.device_timeout))
+	config.uid_skip = _res_dirs(BuildUids.skip_from(file))
+	config._uid_skip_problem = BuildUids.skip_problem(file)
 	if file.has_section("test_env"):
 		for key: String in file.get_section_keys("test_env"):
 			config.test_env[key] = str(file.get_value("test_env", key))
@@ -142,6 +147,8 @@ func problems() -> PackedStringArray:
 		found.append("[build] export_timeout 要大於 0 秒")
 	if device_timeout <= 0.0:
 		found.append("[device_test] timeout 要大於 0 秒")
+	if not _uid_skip_problem.is_empty():
+		found.append(_uid_skip_problem)
 	return found
 
 

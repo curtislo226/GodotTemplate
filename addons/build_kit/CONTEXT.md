@@ -36,6 +36,18 @@ _Avoid_: 穩定版、prod
 建置過程叫起來的另一個程式：建置前的測試、adb、匯出。都有逾時；逾時被砍掉的不算通過。`git`、`xcodebuild -version`、`chmod` 這類短指令不算，直接用 `OS.execute`。
 _Avoid_: 外部指令、shell
 
+**缺 uid（Missing UID）**：
+`.tscn`／`.tres` 的標頭沒有 `uid="…"`，或 `ext_resource` 只有 `path` 沒有 `uid`。缺 uid 的檔案搬家時引用會斷；補齊只改那幾行文字（`tools/uids.gd`），`-Check` 與建置前擋下。
+_Avoid_: invalid UID、uid 遺失
+
+**斷掉的引用（Broken Reference）**：
+`ext_resource` 的 `path` 指向不存在的檔案。補齊工具不動那一行、結束代碼非 0；`-Check` 與建置前擋下。
+_Avoid_: 壞掉的路徑、missing reference
+
+**查不到 uid（Not Imported）**：
+`ext_resource` 指向的檔案存在，但同一輪的標頭、`<path>.uid`、匯入登記都查不到它的 uid，通常是專案還沒匯入。補齊工具這時一個檔案都不改、結束代碼非 0。
+_Avoid_: 未知 uid、unknown uid
+
 套件清單、部分複本、內容雜湊是跨套件的名詞，定義在根目錄 `CONTEXT.md`；build_kit 的 `BuildPackages` 負責讀寫清單與驗證。
 
 ## 測試判定

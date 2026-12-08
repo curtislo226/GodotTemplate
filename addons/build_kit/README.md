@@ -21,7 +21,8 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildPackages` | 專案根目錄的套件清單 `packages.cfg`（每個 GodotToolBox 套件的版本、來源 commit、部分複本的檔案、`sha256`）：讀寫、`content_hash()`（忽略 `.uid`、`.import`、CRLF／LF）、`problems()`（套件在專案裡被改過、資料夾或檔案不見）。`-Check`、`-TestsOnly`、建置前都驗證；GodotToolBox 的複本檢查與 `--update` 也用它算雜湊（GodotToolBox 的 docs/adr/0005） |
 | `BuildChangelog` | 套件的 `CHANGELOG.md`：`latest_version()`（最新已發布的版本，`Unreleased` 不算）、`has_actions()`（一段版本裡有沒有「下游要做的事」）、`compare_versions()`；`upstream_reminders()` 是 `-Check` 的上游版本比對。GodotToolBox 的 `tools/` 也用它讀版本 |
 | `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore`；照 `build.cfg` 的 `[ci] run_on_main_push` 產生 `build_kit.yml`（`install_workflow()`）、`workflow_problems()` 比對兩者（[ADR-0009](docs/adr/0009-workflow-generated-from-build-cfg.md)） |
-| `tools/build.gd`、`tools/install.gd` | 命令列入口（`build.ps1`、`build.sh`（Mac）與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
+| `BuildUids` | 找出並補齊 `.tscn`／`.tres` 缺的 uid：`new(跳過的資料夾, 根目錄)` 掃描並算好要改的地方（`missing`、`broken`、`not_imported`），`write()` 才寫，`problems()` 給 `-Check`；`skip_from()`／`skip_problem()` 讀 `build.cfg` 的 `[uids] skip`。只改那幾行文字（[ADR-0010](docs/adr/0010-fill-uids-by-editing-text.md)） |
+| `tools/build.gd`、`tools/install.gd`、`tools/uids.gd` | 命令列入口（`build.ps1`、`build.sh`（Mac）與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
 
 **專案 = `build.cfg` 所在的資料夾**：`export_presets.cfg`、git、測試、`build/` 都以它為準。排除清單與 `BuildInfo` 一律針對正在執行的專案（實際使用時兩者相同）。
 
@@ -52,7 +53,7 @@ godot --headless --path . -s res://addons/build_kit/tools/install.gd
 ./build.ps1                     測試 → 匯出所有平台 → build/<版本>/
 ./build.ps1 -Target web         只建 Web（也可以 windows、macos、android）
 ./build.ps1 -SkipTests          不跑測試
-./build.ps1 -Check              只檢查設定（含 packages.cfg 的套件雜湊）
+./build.ps1 -Check              只檢查設定（含 packages.cfg 的套件雜湊、缺的 uid）
 ./build.ps1 -TestsOnly          只跑測試
 ./build.ps1 -DebugBuild         debug 版（輸出資料夾加 -debug；Android 用 debug keystore）
 ./build.ps1 -Target android -DebugBuild -DeviceTest              建好 APK → 裝到開著的模擬器／手機 → 跑 → 判定（見「本機裝置測試」）
@@ -81,6 +82,24 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
 
 本機 `build/` 只保留最近 `keep_builds` 次（預設 5）；只算 build_kit 建出來的資料夾（有 `build_info.json` 的），舊流程的輸出或自己放的東西不會被刪。
 同一個 commit 再建一次（版本號相同，或只差 `.dirty`、打了 tag 變成正式版）時，取代這個 commit 的舊建置，所以保留的每一份都是不同的 commit；debug 建置（`-debug` 資料夾）和一般建置分開算，建 debug APK 不會刪掉同一個 commit 的一般建置。
+
+## 補齊缺的 uid
+
+手寫或用 MCP 建的 `.tscn`／`.tres` 常常缺 uid：標頭沒有 `uid="…"`、`ext_resource` 只有 `path`。缺 uid 的檔案搬家時引用會斷。
+
+```
+godot --headless --path . -s res://addons/build_kit/tools/uids.gd              補齊
+godot --headless --path . -s res://addons/build_kit/tools/uids.gd -- --check   只列出、不改（有缺就結束代碼 1）
+```
+
+- 每處一行（`缺 uid：`／`已補 uid：`、`斷掉的引用：`、`查不到 uid：`，都印在 stdout），最後一行 `BUILD-UIDS: 補了 N 處、斷掉的引用 M 處`（`--check` 是「缺 N 處」）。
+- 結束代碼：0 沒問題；1 有斷掉的引用、專案還沒匯入、寫檔失敗，或 `--check` 有缺；2 參數或 `build.cfg` 的 `[uids]` 錯。
+- **只改那幾行文字**，不載入也不重存資源（沒有 `@tool` 腳本的副作用、不需要 autoload）。標頭的 uid 和編輯器存檔給的相同，之後編輯器再存也不會變；`ext_resource` 照編輯器的順序寫成 `type uid path id`（[ADR-0010](docs/adr/0010-fill-uids-by-editing-text.md)）。
+- 引用的檔案不存在（斷掉的引用）：列出來、那行不動，自己修。
+- 專案還沒匯入（查不到被引用素材的 uid）：一個檔案都不改，先 `--headless --path . --import`。`build.ps1` 每次都先匯入，所以 `-Check` 不會遇到。
+- 跳過的資料夾：`build.cfg` 的 `[uids] skip`（沒寫 = `addons`），加上以 `.` 開頭、有 `.gdignore` 的資料夾。**下游不要拿掉 `addons`**：套件的 uid 在 GodotToolBox 補，改了套件複本 `packages.cfg` 的雜湊會對不上；GodotToolBox 自己是 `skip=PackedStringArray()`。
+- `-Check` 與每次建置前都跑同一段檢查（`BuildUids.problems()`）：有缺 uid 或斷掉的引用就失敗，列出每一處，並給補齊的指令。
+- 保留 CRLF 與沒有結尾換行；要補 uid 的檔案寫回時拿掉開頭的 UTF-8 BOM（Godot 讀不懂有 BOM 的 `.tscn`），不用補的檔案不動。不是 `[gd_` 開頭的檔案整個跳過。已經有 uid 的不動，就算和路徑算出來的值不同。
 
 ## 套件清單（packages.cfg）
 
@@ -322,6 +341,7 @@ godot --headless --path . -s res://addons/build_kit/tools/install.gd -- --workfl
 - 需要「測試輸出檢查」這類專案專屬的把關：寫成專案自己的 GDScript 測試入口（像 GodotToolBox 的 `tools/run_all_tests.gd`），`test_args` 指向它。
 - 只支援 GDScript 專案（沒有 .NET 匯出）。
 - 裝置測試只支援 Android（iOS 的裝置測試要在 Mac 上，還沒有）；adb 做不到多指觸控；`tap`／`swipe` 座標是比例，App 的版面依螢幕比例變時要自己調，或改用 `tap_node`（要 capture_kit 的畫面快照，見「用節點名稱點」）。單次 adb 呼叫最多 120 秒（`BuildDevice.CALL_TIMEOUT`），超過就砍掉程序、那一步失敗並指向 SOP；整體等 logcat 結果的時間是 `[device_test] timeout`。
+- 補 uid 只算得出正在跑的專案的 uid：`tools/uids.gd` 與 `-Check` 都要在那個專案裡跑；`BuildPipeline` 的 `build.cfg` 不屬於正在跑的專案時不查 uid（`uid_root` 空的）。
 - Android 只支援預建模板：Gradle build、Android plugin、自訂 AndroidManifest 不支援（preset 開了 Gradle build 會被擋）。
 
 ## 測試與 Demo
@@ -332,9 +352,9 @@ godot --headless --path . -s res://addons/build_kit/tests/build_pipeline_tests.g
 godot --path . -- --demo=build_kit
 ```
 
-測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_packages_tests.gd`（BuildPackages、BuildChangelog、建置前的套件清單檢查與上游版本比對）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、BuildProcess）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
+測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_packages_tests.gd`（BuildPackages、BuildChangelog、建置前的套件清單檢查與上游版本比對）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、BuildProcess）、`build_uids_tests.gd`（BuildUids、`tools/uids.gd`、`-Check` 的 uid 檢查；在 user:// 建 fixture 專案，用另一個 Godot 行程匯入、跑工具，約 20 秒）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
 
-Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、排除清單），不會真的匯出。
+Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、缺的 uid、排除清單），不會真的匯出。
 
 ## 遷移
 
@@ -367,6 +387,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.10.1 → 0.11.0**（補齊缺的 uid、`-Check` 擋缺 uid）：複製整個 `addons/build_kit/`（多了 `build_uids.gd`、`tools/uids.gd`），之後 `--headless --path . --import`。`build.ps1`、`build.sh`、yml 不用動；`build.cfg` 不用改（沒有 `[uids]` 時跳過 `addons`），要多跳過資料夾時加 `[uids] skip`（見樣板）。然後 `./build.ps1 -Check`：列出缺 uid 的地方就跑一次 `tools/uids.gd` 補齊、commit；斷掉的引用自己修。
 - **0.10.0 → 0.10.1**（全部平台都略過時 `-Check` 照樣通過）：複製整個 `addons/build_kit/`，其他都不用動。
 - **0.9.0 → 0.10.0**（沒有 release keystore 時預設建置略過 android）：複製整個 `addons/build_kit/`，`build.cfg`（targets 保留 android，CI 的 Android job 讀它）、`build.ps1`、`build.sh`、yml 都不用動。之後沒設 release keystore 的 `./build.ps1 -Check`、`./build.ps1` 就會通過（略過 android 並印一行說明）。
 - **0.8.2 → 0.9.0**（推上 main 可以不跑 CI、同一個 commit 重建時取代舊建置）：複製整個 `addons/build_kit/`，然後**用 `install.gd -- --workflow` 重新產生 `.github/workflows/build_kit.yml`**（不要再直接複製 `templates/ci.yml`；沒有 `[ci]` 的 `build.cfg` 照舊推上 main 跑測試，產生出來的內容和樣板一樣）。要推上 main 不跑 CI 的專案在 `build.cfg` 加 `[ci] run_on_main_push=false` 再產生一次（見「推上 main 不跑 CI」）。`build.ps1`、`build.sh` 不用動。

@@ -36,15 +36,19 @@ var _result: Result
 var toolchains: Dictionary = {"android": BuildAndroid.for_this_machine(), "ios": BuildIos.for_this_machine()}
 ## 建置前的測試、匯出、裝置測試的 adb 都經過它（測試換成假的）
 var runner: BuildProcess = BuildProcess.new()
+## 查 uid 的資料夾；空 = 不查（build.cfg 不在正在跑的專案時；測試換成 fixture 資料夾）
+var uid_root: String = ""
 
 
 func _init(config: BuildConfig) -> void:
 	_config = config
 	_project = config.project_dir()
+	if _project.simplify_path() == ProjectSettings.globalize_path("res://").simplify_path():
+		uid_root = "res://"
 	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
-## 檢查 build.cfg、export_presets.cfg、Godot 版本與手機工具鏈（沒指定 targets 時略過這台機器建不了、release 沒有 keystore 的目標；全部略過時只檢查設定），並提醒比上游舊的套件（不影響結果）。
+## 檢查 build.cfg、export_presets.cfg、Godot 版本、缺的 uid 與手機工具鏈（沒指定 targets 時略過這台機器建不了、release 沒有 keystore 的目標；全部略過時只檢查設定），並提醒比上游舊的套件（不影響結果）。
 func check(targets: PackedStringArray = PackedStringArray(), debug: bool = false) -> Result:
 	_begin()
 	var wanted: PackedStringArray = _resolve(targets, debug)
@@ -193,7 +197,18 @@ func _check_into(targets: PackedStringArray, debug: bool, nothing_to_build_ok: b
 	_warn_if_presets_untracked()
 	for problem: String in problems:
 		_fail("設定問題：" + problem)
-	return _packages_intact() and problems.is_empty()
+	var uids_ok: bool = _uids_intact()
+	return _packages_intact() and uids_ok and problems.is_empty()
+
+
+## uid_root 底下沒有缺 uid、沒有斷掉的引用（uid_root 空 = 不查）；有問題的逐一 _fail。
+func _uids_intact() -> bool:
+	if uid_root.is_empty():
+		return true
+	var problems: PackedStringArray = BuildUids.new(_config.uid_skip, uid_root).problems()
+	for problem: String in problems:
+		_fail("uid：" + problem)
+	return problems.is_empty()
 
 
 ## packages.cfg 列的套件都和記錄的內容雜湊相同（沒有 packages.cfg 也算）；不同的逐一 _fail。

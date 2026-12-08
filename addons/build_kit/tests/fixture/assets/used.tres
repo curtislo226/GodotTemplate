@@ -1,4 +1,4 @@
-[gd_resource type="Resource" format=3]
+[gd_resource type="Resource" format=3 uid="uid://d7udmybu548e"]
 
 [resource]
 metadata/note = "referenced by shipped/root.tres"
