@@ -13,6 +13,6 @@
 - **`docs/adr/`**：同時符合三點的決策才寫（難反悔、沒上下文會訝異、有真的取捨），寫為什麼這樣、放棄了什麼。繁體中文，檔名 `0001-slug.md`，用到才建。
 - **目錄的 `CLAUDE.md`**（例 `scripts/domain/CLAUDE.md`）：寫那個目錄現在要守的規則，每條一行原因，有 ADR 就附連結。理由只寫在 ADR，不在 CLAUDE.md 重複。用到才建。
 - 沒有取捨的規則（例：「enum 不要和 Godot 的全域名稱同名」）只留在 CLAUDE.md，不寫 ADR。
-- `.gd` 不寫註解（根目錄 `CLAUDE.md`「註解」），原本想寫在程式裡的約束放進所在目錄的 CLAUDE.md。
+- `.gd` 不寫註解（`.claude/rules/gdscript.md`「註解」），原本想寫在程式裡的約束放進所在目錄的 CLAUDE.md。
 
-動到某個目錄前，先讀那裡的 CLAUDE.md 和相關的 ADR；做法和 ADR 衝突時明講，不要默默推翻。
+目錄的 CLAUDE.md 在讀那個目錄的檔案時會自動載入；動手前也讀相關的 ADR，做法和 ADR 衝突時明講，不要默默推翻。

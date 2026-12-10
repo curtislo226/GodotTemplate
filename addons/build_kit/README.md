@@ -16,7 +16,7 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildDevice` | 本機 Android 裝置測試：選裝置（`adb devices`）、`adb install -r`、照 `build.cfg` 的 `[device_test] steps` 操作 App（`launch`、`wait`、`wait_log`、`force_stop`、`home`、`clear_data`、`tap`、`tap_node`、`swipe`）、讀 logcat（tag `godot`）用 `BuildTestVerdict` 判定。adb 呼叫都經過 `BuildProcess`（測試換成假的） |
 | `BuildProcess` | 執行子程序：`run(程式, 參數, 逾時)` → `Outcome`（`code`、`text`、`timed_out`）；逾時就砍掉、stdout／stderr 輪流讀、UTF-8 解（Windows 中文不亂碼）。`start_daemon()` 帶起常駐程序（adb server）不讓 console 版 Godot 等它；`sleep()`、`now()` 是時鐘。建置前的測試、匯出、裝置測試的 adb、GodotToolBox 的測試總管都走它；`BuildPipeline.runner` 換成假的就能測整條建置（假匯出在暫存資料夾產生檔案）（ADR-0008） |
 | `BuildPackager` | zip、`append_to_copy()`（複製 Godot 的 macOS zip 再補檔，保留執行權限）、清掉舊建置（同一個 commit 重建時取代舊的那份） |
-| `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`；`github_output()` 是 `$GITHUB_OUTPUT` 的格式）；`artifact_file()` 產物命名；`runner`（`BuildProcess`）跑測試、匯出與 adb。CI 要的判斷（要不要建 android、SDK 套件、itch 推什麼）都在 `outputs`，YAML 只讀 |
+| `BuildPipeline` | `check(targets, debug)`、`test()`、`build(targets, debug, run_tests)`、`device_test(apk, serial)`，各回傳 `Result`（`ok`、`lines`、`outputs`；`github_output()` 是 `$GITHUB_OUTPUT` 的格式）；`artifact_file()` 產物命名；`runner`（`BuildProcess`）跑測試、匯出與 adb；`templates_dir` 查桌面平台的匯出模板（空 = 不查）。CI 要的判斷（要不要建 android、SDK 套件、itch 推什麼）都在 `outputs`，YAML 只讀 |
 | `BuildTestVerdict` | `judge(結束代碼, 輸出)` → 測試有沒有真的通過：結束代碼 0、找得到測試數量且全過（`N / M 通過`、`N passed, M failed`、`RUN-ALL-TESTS: PASS n/m`、GUT 的 `Tests`／`Failing Tests`）、沒有 `SCRIPT ERROR`、GUT 沒略過測試檔（`reason` 列出被略過的檔案）。`BuildPipeline.test()` 與 GodotToolBox 的測試總管共用 |
 | `BuildPackages` | 專案根目錄的套件清單 `packages.cfg`（每個 GodotToolBox 套件的版本、來源 commit、部分複本的檔案、`sha256`）：讀寫、`content_hash()`（忽略 `.uid`、`.import`、CRLF／LF）、`problems()`（套件在專案裡被改過、資料夾或檔案不見）。`-Check`、`-TestsOnly`、建置前都驗證；GodotToolBox 的複本檢查與 `--update` 也用它算雜湊（GodotToolBox 的 docs/adr/0005） |
 | `BuildChangelog` | 套件的 `CHANGELOG.md`：`latest_version()`（最新已發布的版本，`Unreleased` 不算）、`has_actions()`（一段版本裡有沒有「下游要做的事」）、`compare_versions()`；`upstream_reminders()` 是 `-Check` 的上游版本比對。GodotToolBox 的 `tools/` 也用它讀版本 |
@@ -62,6 +62,7 @@ godot --headless --path . -s res://addons/build_kit/tools/install.gd
 
 找 Godot 的順序：`-Godot <路徑>` → `$env:GODOT_BIN` → `build.cfg` 的 `godot_version` 在 `$env:GODOT_HOME`（預設是專案的上一層，即 `Desktop\Godots`）找 `Godot_v<版本>_win64*` 裡的 `*_console.exe`；**找不到指定版本就停止**（不會偷用別的版本，匯出模板會對不上）。沒有 `godot_version` 時才用 PATH 上的 `godot`。
 `-Check` 也會比對正在跑的 Godot 與 `godot_version`。
+**桌面平台的匯出模板**：`-Check` 與建置前檢查這台機器有沒有 web（`web_nothreads_<release|debug>.zip` 或 `web_<…>.zip`）、windows（`windows_<…>_x86_64.exe`）、macos（`macos.zip`）的匯出模板（正在跑的 Godot 那一版的 `export_templates/`）。沒指定平台時**略過**缺模板的平台、印一行說缺哪個檔，其他照建（例：Windows 上沒有 macOS 模板，`./build.ps1` 只建 web、windows）；明確 `-Target macos` 時一開始就失敗。和手機目標的略過規則相同。CI 上（有 `GITHUB_ACTIONS`）不略過：缺模板就失敗，不會默默少建一個平台。
 換 Godot 版本：把新版解壓到 `Desktop\Godots`，改 `build.cfg` 的 `godot_version`。
 
 輸出：
@@ -387,6 +388,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.11.0 → 0.12.0**（本機缺桌面匯出模板時略過該平台、`-Target` 指定時提早失敗）：複製整個 `addons/build_kit/`，`build.ps1`、`build.sh`、yml、`build.cfg` 都不用動。`CLAUDE.md` 裡「這台沒有某平台的模板，建置要加 `-Target`」之類的警告可以刪。
 - **0.10.1 → 0.11.0**（補齊缺的 uid、`-Check` 擋缺 uid）：複製整個 `addons/build_kit/`（多了 `build_uids.gd`、`tools/uids.gd`），之後 `--headless --path . --import`。`build.ps1`、`build.sh`、yml 不用動；`build.cfg` 不用改（沒有 `[uids]` 時跳過 `addons`），要多跳過資料夾時加 `[uids] skip`（見樣板）。然後 `./build.ps1 -Check`：列出缺 uid 的地方就跑一次 `tools/uids.gd` 補齊、commit；斷掉的引用自己修。
 - **0.10.0 → 0.10.1**（全部平台都略過時 `-Check` 照樣通過）：複製整個 `addons/build_kit/`，其他都不用動。
 - **0.9.0 → 0.10.0**（沒有 release keystore 時預設建置略過 android）：複製整個 `addons/build_kit/`，`build.cfg`（targets 保留 android，CI 的 Android job 讀它）、`build.ps1`、`build.sh`、yml 都不用動。之後沒設 release keystore 的 `./build.ps1 -Check`、`./build.ps1` 就會通過（略過 android 並印一行說明）。
