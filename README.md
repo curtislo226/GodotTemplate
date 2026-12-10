@@ -22,7 +22,7 @@
 - `assets/audio/`、`assets/images/`、`assets/fonts/`：素材
 - `tests/`：GUT 測試
 
-名詞見 `CONTEXT.md`，命名規則見 `CLAUDE.md` 的「結構與命名」。
+名詞見 `CONTEXT.md`，命名規則見 `.claude/rules/gdscript.md`。
 
 ## 手機目標
 
