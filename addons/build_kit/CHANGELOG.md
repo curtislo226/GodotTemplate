@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10
+
+### Added
+
+- 桌面平台的匯出模板檢查（GodotToolBox#167）：這台機器缺 web、windows、macos 的匯出模板時，沒指定平台的建置略過那個平台並說缺哪個檔，其他照建；明確 `-Target` 那個平台時 `-Check`／建置一開始就失敗、提示用 `-Target` 建別的。以前要匯出到一半才失敗（「匯出模板裝了嗎？」）。`BuildPipeline.templates_dir`（空 = 不查）。下游 `CLAUDE.md` 裡「這台沒有 macOS 模板，建置要加 `-Target`」之類的警告升級後可以刪。CI（`GITHUB_ACTIONS`）上不略過，缺模板就失敗，不會默默少建一個平台（`BuildPipeline.skip_missing_templates`）。測試 288 → 294 項。
+
 ## [0.11.0] - 2026-12-07
 
 ### Added

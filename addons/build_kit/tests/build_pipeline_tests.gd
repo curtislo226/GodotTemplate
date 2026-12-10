@@ -7,6 +7,7 @@ func _run() -> void:
 	_test_verdict()
 	_test_pipeline()
 	_test_build()
+	_test_desktop_templates()
 
 
 func _test_verdict() -> void:
@@ -275,3 +276,34 @@ func _test_build() -> void:
 	result = _build_pipeline(fake).build(PackedStringArray(["windows"]), false, false)
 	_check(not result.ok and result.lines[-1].contains("export_timeout") and result.lines[-1].contains("1800"),
 		"匯出卡住超過逾時 → 失敗、說明是 export_timeout：%s" % result.lines[-1])
+
+
+func _test_desktop_templates() -> void:
+	print("[匯出模板]")
+	_write(_dir.path_join("export_presets.cfg"), PRESETS)
+	var templates: String = _dir.path_join("templates")
+	for file: String in ["web_nothreads_release.zip", "windows_release_x86_64.exe"]:
+		_write(templates.path_join(file), "x")
+	var pipeline := BuildPipeline.new(_config({"targets": "PackedStringArray(\"web\", \"windows\", \"macos\")"}))
+	pipeline.templates_dir = templates
+	var result: BuildPipeline.Result = pipeline.check()
+	var lines: String = "\n".join(result.lines)
+	_check(result.ok and lines.contains("略過 macos") and lines.contains("macos.zip") and not lines.contains("略過 web") and not lines.contains("略過 windows"),
+		"沒指定平台、這台缺 macos 的匯出模板 → 略過 macos 並說缺哪個檔，其他照建：%s" % lines)
+	result = pipeline.check(PackedStringArray(["macos"]))
+	lines = "\n".join(result.lines)
+	_check(not result.ok and lines.contains("macos.zip") and lines.contains("-Target"),
+		"指定建 macos、這台沒有模板 → 一開始就失敗，說缺哪個檔、提示用 -Target 建別的：%s" % lines)
+	_check(pipeline.check(PackedStringArray(["web", "windows"])).ok, "指定的平台模板都在 → 通過")
+	pipeline.skip_missing_templates = false
+	result = pipeline.check()
+	_check(not result.ok and "\n".join(result.lines).contains("macos.zip"), "CI（不略過缺模板的平台）：沒指定平台也失敗，不會默默少建一個平台")
+	_write(templates.path_join("macos.zip"), "x")
+	result = pipeline.check()
+	_check(result.ok and not "\n".join(result.lines).contains("略過"), "三個平台的模板都在 → 一個都不略過")
+	pipeline = BuildPipeline.new(_config({"targets": "PackedStringArray(\"web\", \"windows\", \"macos\")"}))
+	pipeline.templates_dir = _dir.path_join("no_templates")
+	result = pipeline.build(PackedStringArray(), false, false)
+	lines = "\n".join(result.lines)
+	_check(not result.ok and lines.contains("略過 web") and lines.contains("沒有可以在這台機器上建的平台"),
+		"全部都沒有模板 → 全部略過、建置失敗（沒有產物不算建好）：%s" % lines)
