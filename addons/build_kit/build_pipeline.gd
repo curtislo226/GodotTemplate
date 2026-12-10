@@ -3,6 +3,12 @@ class_name BuildPipeline
 extends RefCounted
 
 const EXPECTED: Dictionary = {"web": ["index.html", "index.pck", "index.wasm"]}
+## 桌面平台 → 匯出模板檔名（%s = release／debug）；任一個在就算有
+const DESKTOP_TEMPLATES: Dictionary = {
+	"web": ["web_nothreads_%s.zip", "web_%s.zip"],
+	"windows": ["windows_%s_x86_64.exe"],
+	"macos": ["macos.zip"],
+}
 const EXPORT_LOG_TAIL: int = 30
 ## 上傳 itch 的平台 → 推哪個產物（outputs 的 key）；手機目標不推
 const ITCH_UPLOADS: Dictionary = {"web": "web_dir", "windows": "windows_dir", "macos": "macos_zip"}
@@ -38,6 +44,10 @@ var toolchains: Dictionary = {"android": BuildAndroid.for_this_machine(), "ios":
 var runner: BuildProcess = BuildProcess.new()
 ## 查 uid 的資料夾；空 = 不查（build.cfg 不在正在跑的專案時；測試換成 fixture 資料夾）
 var uid_root: String = ""
+## 沒指定平台時略過缺匯出模板的桌面平台；false（CI）= 照樣失敗
+var skip_missing_templates: bool = OS.get_environment("GITHUB_ACTIONS").is_empty()
+## 查桌面平台匯出模板的資料夾；空 = 不查
+var templates_dir: String = ""
 
 
 func _init(config: BuildConfig) -> void:
@@ -45,6 +55,7 @@ func _init(config: BuildConfig) -> void:
 	_project = config.project_dir()
 	if _project.simplify_path() == ProjectSettings.globalize_path("res://").simplify_path():
 		uid_root = "res://"
+		templates_dir = BuildToolchain.default_templates_dir()
 	(toolchains["android"] as BuildAndroid).sdk_packages = config.android_sdk_packages
 
 
@@ -159,6 +170,18 @@ func _begin() -> void:
 		_say("上次建置沒有正常結束：已刪除留下的 build_info.gen.tres")
 
 
+## 這台機器缺的桌面平台匯出模板（"" = 有，或不是桌面平台、不查）。
+func _missing_template(target: String, debug: bool) -> String:
+	if templates_dir.is_empty() or not DESKTOP_TEMPLATES.has(target):
+		return ""
+	var mode: String = "debug" if debug else "release"
+	var candidates: Array = (DESKTOP_TEMPLATES[target] as Array).map(func(pattern: String) -> String: return pattern % mode)
+	for file: String in candidates:
+		if FileAccess.file_exists(templates_dir.path_join(file)):
+			return ""
+	return "這台沒有 %s 的匯出模板 %s（%s）" % [target, " 或 ".join(candidates), templates_dir]
+
+
 ## 產物的檔名：<name>-<版本>-<平台>.<副檔名>
 static func artifact_file(project_name: String, version_file: String, target: String, extension: String = "zip") -> String:
 	return "%s-%s-%s.%s" % [project_name, version_file, target, extension]
@@ -170,7 +193,11 @@ func _resolve(targets: PackedStringArray, debug: bool) -> PackedStringArray:
 		return targets
 	var wanted: PackedStringArray = PackedStringArray()
 	for target: String in _config.targets:
-		var reason: String = (toolchains[target] as BuildToolchain).skip_reason(debug) if toolchains.has(target) else ""
+		var reason: String = ""
+		if toolchains.has(target):
+			reason = (toolchains[target] as BuildToolchain).skip_reason(debug)
+		elif skip_missing_templates:
+			reason = _missing_template(target, debug)
 		if reason.is_empty():
 			wanted.append(target)
 		else:
@@ -189,8 +216,11 @@ func _check_into(targets: PackedStringArray, debug: bool, nothing_to_build_ok: b
 		problems.append_array(BuildPresets.new(_project).problems(_presets_for(targets)))
 	problems.append_array(BuildInstaller.workflow_problems(_project, _config.run_on_main_push))
 	for target: String in targets:
+		var missing_template: String = _missing_template(target, debug)
 		if toolchains.has(target):
 			problems.append_array((toolchains[target] as BuildToolchain).problems(debug))
+		elif not missing_template.is_empty():
+			problems.append("%s；只建別的平台用 -Target <平台>（例 -Target web）" % missing_template)
 	var running: String = BuildConfig.running_godot_version()
 	if not _config.godot_version.is_empty() and running != _config.godot_version:
 		problems.append("正在跑的 Godot 是 %s，build.cfg 釘的是 %s（匯出模板會對不上）" % [running, _config.godot_version])
