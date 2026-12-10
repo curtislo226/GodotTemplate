@@ -32,6 +32,7 @@
 
 - 名詞見 `CONTEXT.md`：用表裡的詞、不用「別說」；新概念先寫進 `CONTEXT.md` 再命名。目錄的規則寫在那個目錄的 `CLAUDE.md`（用到才建），重大決策寫 `docs/adr/`；分工見 `docs/agents/domain.md`。
 - `addons/` 不要改；套件問題開 GodotToolBox issue（見 `docs/agents/issue-tracker.md`）。
+- **畫面驗收**：改了看得到的東西（Shader、材質、粒子、Theme、UI 排版、燈光、攝影機、新的畫面節點），回報完成前照 skill `visual-check`（GodotToolBox `sop/visual_check`）用 capture_kit 的 `cap_shot` 截圖、自己打開看、照硬標準逐條寫結論；只截不看不算，拿不準就做。
 - 測試：`./build.ps1 -TestsOnly`（看輸出的通過數，結束代碼 0 不代表通過）。
 - 建置：`./build.ps1`；成品（CI 的 build）等使用者明說才建（GodotToolBox ADR-0007）。
 - commit、push 前要先問使用者。
