@@ -14,6 +14,7 @@ const IMPORT_NOISE: PackedStringArray = ["empty.tscn", "not_resource.tres", "err
 func _run() -> void:
 	_test_config()
 	_test_pipeline_check()
+	_test_node_ids()
 	_test_tool_arguments()
 	_test_fix_project()
 	_test_clean_project()
@@ -36,8 +37,8 @@ func _test_pipeline_check() -> void:
 	print("[BuildPipeline 的 uid 檢查]")
 	_write(_dir.path_join("export_presets.cfg"), PRESETS)
 	var root: String = DIR.path_join("uid_check")
-	_write(root.path_join("a.tscn"), "[gd_scene format=3]\n\n[node name=\"A\" type=\"Node\"]\n")
-	_write(root.path_join("b.tscn"), "[gd_scene format=3 uid=\"uid://bbbbbbbbbbbb\"]\n\n[ext_resource type=\"PackedScene\" path=\"%s\" id=\"1_a\"]\n\n[node name=\"B\" type=\"Node\"]\n" % root.path_join("a.tscn"))
+	_write(root.path_join("a.tscn"), "[gd_scene format=3]\n\n[node name=\"A\" type=\"Node\" unique_id=1]\n")
+	_write(root.path_join("b.tscn"), "[gd_scene format=3 uid=\"uid://bbbbbbbbbbbb\"]\n\n[ext_resource type=\"PackedScene\" path=\"%s\" id=\"1_a\"]\n\n[node name=\"B\" type=\"Node\" unique_id=2]\n" % root.path_join("a.tscn"))
 	var pipeline := BuildPipeline.new(_config())
 	_check(pipeline.uid_root.is_empty(), "build.cfg 不在正在跑的專案：不查 uid（算不出那個專案的 uid）")
 	var quiet: String = "\n".join(pipeline.check().lines)
@@ -53,6 +54,40 @@ func _test_pipeline_check() -> void:
 	_write(root.path_join("c.tscn"), "[gd_scene format=3 uid=\"uid://cccccccccccc\"]\n\n[ext_resource type=\"PackedScene\" path=\"%s\" id=\"1_g\"]\n" % root.path_join("gone.tscn"))
 	result = pipeline.check()
 	_check(not result.ok and "\n".join(result.lines).contains("gone.tscn"), "check：斷掉的引用 → 失敗，列出來")
+
+
+func _test_node_ids() -> void:
+	print("[缺 unique_id：不是 Godot 存的場景]")
+	var root: String = DIR.path_join("node_ids")
+	_write(root.path_join("saved.tscn"), "[gd_scene format=3 uid=\"uid://bsaved000001\"]\n\n"
+		+ "[ext_resource type=\"PackedScene\" uid=\"uid://bsaved000002\" path=\"%s\" id=\"1_a\"]\n\n" % root.path_join("card.tscn")
+		+ "[node name=\"Table\" type=\"Node2D\" unique_id=11]\n\n"
+		+ "[node name=\"Card1\" parent=\".\" unique_id=12 instance=ExtResource(\"1_a\")]\n\n"
+		+ "[node name=\"Title\" parent=\"Card1\" index=\"0\" unique_id=13]\ntext = \"override\"\n\n"
+		+ "[editable path=\"Card1\"]\n")
+	_write(root.path_join("card.tscn"), "[gd_scene format=3 uid=\"uid://bsaved000002\"]\n\n[node name=\"Card\" type=\"Control\" unique_id=21]\n\n[node name=\"Title\" type=\"Label\" parent=\".\" unique_id=22]\n")
+	_write(root.path_join("data.tres"), "[gd_resource type=\"StyleBoxFlat\" format=3 uid=\"uid://bsaved000003\"]\n\n[resource]\nbg_color = Color(1, 0, 0, 1)\n")
+	_write(root.path_join("addons/kit/hand.tscn"), "[gd_scene format=3 uid=\"uid://bsaved000004\"]\n\n[node name=\"Skipped\" type=\"Node\"]\n")
+	var clean := BuildUids.new(PackedStringArray(["addons"]), root)
+	_check(clean.missing_node_ids.is_empty() and clean.problems().is_empty(),
+		"Godot 存的場景（instanced 子場景、有 parent 路徑的覆寫）、.tres、跳過的資料夾：不報：%s" % clean.problems())
+	_write(root.path_join("hand.tscn"), "[gd_scene format=3 uid=\"uid://bsaved000005\"]\r\n\r\n[node name=\"Root\" type=\"Node2D\"]\r\n\r\n"
+		+ "[node name=\"Child\" type=\"Node2D\" parent=\".\"]\r\n\r\n[node name=\"Grand\" type=\"Node2D\" parent=\"Child\"]\r\n\r\n"
+		+ "[node name=\"Ok\" type=\"Node2D\" parent=\".\" unique_id=31]\r\n")
+	var hand := BuildUids.new(PackedStringArray(["addons"]), root)
+	var hand_path: String = root.path_join("hand.tscn")
+	_check(hand.missing_node_ids == PackedStringArray(["%s：Root" % hand_path, "%s：Root/Child" % hand_path, "%s：Root/Child/Grand" % hand_path]),
+		"手寫的場景（CRLF）：逐一列出沒有 unique_id 的節點：%s" % hand.missing_node_ids)
+	var text: String = "\n".join(hand.problems())
+	_check(text.contains("缺 unique_id") and text.contains(BuildUids.CONVERT_HINT) and not text.contains(BuildUids.FIX_COMMAND),
+		"problems()：列出每一處，給轉換的方法（不是補 uid 的指令）：%s" % text)
+	var before: String = FileAccess.get_file_as_string(hand_path)
+	_check(hand.write() == OK and FileAccess.get_file_as_string(hand_path) == before and not hand.missing_node_ids.is_empty(), "write() 不補 unique_id、不動那個檔")
+	_write(root.path_join("build.cfg"), "")
+	var pipeline := BuildPipeline.new(_config())
+	pipeline.uid_root = root
+	var result: BuildPipeline.Result = pipeline.check()
+	_check(not result.ok and "\n".join(result.lines).contains("%s：Root/Child/Grand" % hand_path), "-Check：缺 unique_id → 失敗，列出來：%s" % result.lines)
 
 
 func _test_tool_arguments() -> void:
@@ -108,6 +143,7 @@ func _test_clean_project() -> void:
 	print("[補齊：沒有斷掉的引用]")
 	var project: String = _dir.path_join("uids/clean")
 	_make_project(project, false)
+	_write(project.path_join("scenes/plain.tscn"), "[gd_scene format=3]\n\n[node name=\"Plain\" type=\"Node2D\" unique_id=1]\n")
 	_godot(project, ["--import"])
 	_write(project.path_join("build.cfg"), "[uids]\n\nskip=PackedStringArray(\"scenes\")\n")
 	var run: BuildProcess.Outcome = _tool(project, ["--check"])
@@ -125,6 +161,12 @@ func _test_clean_project() -> void:
 		if (lower.contains("invalid uid") or lower.contains("warning") or lower.contains("error")) and not Array(IMPORT_NOISE).any(func(skip: String) -> bool: return line.contains(skip)):
 			noise.append(line)
 	_check(noise.is_empty(), "補齊後重新匯入沒有警告：%s" % noise)
+	_write(project.path_join("scenes/hand.tscn"), "[gd_scene format=3 uid=\"uid://bhand0000001\"]\n\n[node name=\"Hand\" type=\"Node2D\"]\n")
+	run = _tool(project, ["--check"])
+	_check(run.code == 1 and run.text.contains("缺 unique_id（不是 Godot 存的）：res://scenes/hand.tscn：Hand") and run.text.contains("缺 unique_id 1 處"),
+		"--check：缺 unique_id → 結束代碼 1，列出來，總結有數量：%s" % run.text)
+	run = _tool(project)
+	_check(run.code == 1 and run.text.contains("缺 unique_id 1 處"), "補齊：還有缺 unique_id → 結束代碼 1（只列出、不補）：%s" % run.text)
 
 
 func _test_not_imported_project() -> void:
@@ -154,22 +196,22 @@ func _make_project(project: String, with_gone: bool = true) -> void:
 		+ "[ext_resource type=\"PackedScene\" path=\"res://scenes/plain.tscn\" id=\"2_b\"]\n" \
 		+ "[ext_resource type=\"Texture2D\" path=\"res://scenes/icon.png\" id=\"3_c\"]\n" \
 		+ ("[ext_resource type=\"PackedScene\" path=\"res://scenes/gone.tscn\" id=\"4_d\"]\n" if with_gone else "") \
-		+ "\n[node name=\"Refs\" type=\"Node2D\"]\nscript = ExtResource(\"1_a\")\n"
+		+ "\n[node name=\"Refs\" type=\"Node2D\" unique_id=101]\nscript = ExtResource(\"1_a\")\n"
 	_write(project.path_join("scenes/refs.tscn"), refs)
 	_write(project.path_join("res/data.tres"), "[gd_resource type=\"Resource\" format=3]\n\n[ext_resource type=\"Script\" path=\"res://scripts/thing.gd\" id=\"1_a\"]\n\n[resource]\nscript = ExtResource(\"1_a\")\n")
-	_write(project.path_join("scenes/has_uid.tscn"), "[gd_scene format=3 uid=\"uid://bexisting000\"]\n\n[node name=\"HasUid\" type=\"Node2D\"]\n")
-	_write(project.path_join("scenes/crlf.tscn"), "[gd_scene format=3]\r\n\r\n[node name=\"Crlf\" type=\"Node2D\"]\r\n")
+	_write(project.path_join("scenes/has_uid.tscn"), "[gd_scene format=3 uid=\"uid://bexisting000\"]\n\n[node name=\"HasUid\" type=\"Node2D\" unique_id=102]\n")
+	_write(project.path_join("scenes/crlf.tscn"), "[gd_scene format=3]\r\n\r\n[node name=\"Crlf\" type=\"Node2D\" unique_id=103]\r\n")
 	var bom: FileAccess = FileAccess.open(project.path_join("scenes/bom.tscn"), FileAccess.WRITE)
-	bom.store_buffer(PackedByteArray([0xEF, 0xBB, 0xBF]) + "[gd_scene format=3]\n\n[node name=\"Bom\" type=\"Node2D\"]\n".to_utf8_buffer())
+	bom.store_buffer(PackedByteArray([0xEF, 0xBB, 0xBF]) + "[gd_scene format=3]\n\n[node name=\"Bom\" type=\"Node2D\" unique_id=104]\n".to_utf8_buffer())
 	bom.close()
 	_write(project.path_join("scenes/empty.tscn"), "")
-	_write(project.path_join("scenes/中文 空白.tscn"), "[gd_scene format=3]\n\n[node name=\"Unicode\" type=\"Node2D\"]\n")
-	_write(project.path_join("scenes/ext_order.tscn"), "[gd_scene load_steps=2 format=3]\n\n[ext_resource path=\"res://scripts/thing.gd\" type=\"Script\" id=\"1_a\"]\n\n[node name=\"ExtOrder\" type=\"Node2D\"]\nscript = ExtResource(\"1_a\")\n")
+	_write(project.path_join("scenes/中文 空白.tscn"), "[gd_scene format=3]\n\n[node name=\"Unicode\" type=\"Node2D\" unique_id=105]\n")
+	_write(project.path_join("scenes/ext_order.tscn"), "[gd_scene load_steps=2 format=3]\n\n[ext_resource path=\"res://scripts/thing.gd\" type=\"Script\" id=\"1_a\"]\n\n[node name=\"ExtOrder\" type=\"Node2D\" unique_id=106]\nscript = ExtResource(\"1_a\")\n")
 	_write(project.path_join("ignored/.gdignore"), "")
 	_write(project.path_join("ignored/x.tscn"), "[gd_scene format=3]\n\n[node name=\"Ignored\" type=\"Node2D\"]\n")
 	_write(project.path_join("addons/foo/x.tscn"), "[gd_scene format=3]\n\n[node name=\"Addon\" type=\"Node2D\"]\n")
 	_write(project.path_join("res/not_resource.tres"), "hello\n[ext_resource type=\"Script\" path=\"res://gone_too.gd\" id=\"1_a\"]\n")
-	_write(project.path_join("scenes/no_eol.tscn"), "[gd_scene format=3]\n\n[node name=\"NoEol\" type=\"Node2D\"]")
+	_write(project.path_join("scenes/no_eol.tscn"), "[gd_scene format=3]\n\n[node name=\"NoEol\" type=\"Node2D\" unique_id=109]")
 
 
 func _godot(project: String, args: PackedStringArray) -> BuildProcess.Outcome:

@@ -44,6 +44,14 @@ _Avoid_: invalid UID、uid 遺失
 `ext_resource` 的 `path` 指向不存在的檔案。補齊工具不動那一行、結束代碼非 0；`-Check` 與建置前擋下。
 _Avoid_: 壞掉的路徑、missing reference
 
+**缺 unique_id（Missing Node ID）**：
+`.tscn` 的 `[node]` 沒有 `unique_id=…`：這個場景不是 Godot 4.6 以後存的（手寫，或舊版存的），編輯器一存就整個重寫。工具只列出、不補；轉換要在編輯器存（GodotToolBox 的 docs/adr/0011）。`-Check` 與建置前擋下。
+_Avoid_: 缺 node id、unique id 遺失
+
+**由 Godot 存（Serialized by Godot）**：
+`.tscn`／`.tres` 的內容由 `PackedScene.pack` 加 `ResourceSaver.save` 寫出（編輯器、godot MCP、`BuildSceneFiles`），之後只有 `tools/uids.gd` 改 uid 那幾行。和「手寫」相對。
+_Avoid_: 序列化過、正規化
+
 **查不到 uid（Not Imported）**：
 `ext_resource` 指向的檔案存在，但同一輪的標頭、`<path>.uid`、匯入登記都查不到它的 uid，通常是專案還沒匯入。補齊工具這時一個檔案都不改、結束代碼非 0。
 _Avoid_: 未知 uid、unknown uid

@@ -231,7 +231,7 @@ func _check_into(targets: PackedStringArray, debug: bool, nothing_to_build_ok: b
 	return _packages_intact() and uids_ok and problems.is_empty()
 
 
-## uid_root 底下沒有缺 uid、沒有斷掉的引用（uid_root 空 = 不查）；有問題的逐一 _fail。
+## uid_root 底下沒有缺 uid、斷掉的引用、缺 unique_id 的節點（uid_root 空 = 不查）；有問題的逐一 _fail。
 func _uids_intact() -> bool:
 	if uid_root.is_empty():
 		return true

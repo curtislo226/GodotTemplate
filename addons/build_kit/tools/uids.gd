@@ -1,7 +1,8 @@
 ## 補齊 .tscn／.tres 缺的 uid（只改那幾行文字；跳過的資料夾照 build.cfg 的 [uids] skip）：
 ##   godot --headless --path . -s res://addons/build_kit/tools/uids.gd [-- --check]
 ## --check 只列出、不改。專案要先匯入過（build.ps1 每次都會先匯入）。每處一行，最後一行 BUILD-UIDS: 總結。
-## 結束代碼：0 沒問題；1 有斷掉的引用、專案還沒匯入、寫檔失敗，或 --check 有缺；2 參數或 build.cfg 的 [uids] 錯。
+## 沒有 unique_id 的節點只列出、不補（要由 Godot 存）。
+## 結束代碼：0 沒問題；1 有斷掉的引用、缺 unique_id、專案還沒匯入、寫檔失敗，或 --check 有缺；2 參數或 build.cfg 的 [uids] 錯。
 # Godot 不認得還沒匯入的專案的 class_name，所以用 preload，見 ADR-0010
 extends SceneTree
 
@@ -48,9 +49,9 @@ func _run(report: Uids, check_only: bool) -> int:
 	for line: String in report.fixed:
 		print("已補 uid：" + line)
 	_print_lines(report.problems())
-	print("BUILD-UIDS: %s %d 處、斷掉的引用 %d 處" % [
-		"缺" if check_only else "補了", report.missing.size() if check_only else report.fixed.size(), report.broken.size()])
-	return 1 if not report.missing.is_empty() or not report.broken.is_empty() else 0
+	print("BUILD-UIDS: %s %d 處、斷掉的引用 %d 處、缺 unique_id %d 處" % [
+		"缺" if check_only else "補了", report.missing.size() if check_only else report.fixed.size(), report.broken.size(), report.missing_node_ids.size()])
+	return 1 if not report.missing.is_empty() or not report.broken.is_empty() or not report.missing_node_ids.is_empty() else 0
 
 
 func _print_lines(lines: PackedStringArray) -> void:

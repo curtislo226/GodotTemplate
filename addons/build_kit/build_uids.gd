@@ -1,10 +1,12 @@
 ## 找出並補齊 .tscn／.tres 缺的 uid：只改文字，不載入也不重存資源（見 ADR-0010）。new() 掃描並算好所有要改的地方，write() 才寫。
+## 也找出沒有 unique_id 的節點（不是 Godot 4.6 以後存的場景，見 GodotToolBox 的 docs/adr/0011）：只列出，不補。
 ## 只有正在跑的專案算得出 uid：標頭的 uid 由專案名稱與路徑決定、會避開已登記的 uid（和編輯器存檔給的相同）。
 class_name BuildUids
 extends RefCounted
 
 const FIX_COMMAND: String = "godot --headless --path . -s res://addons/build_kit/tools/uids.gd"
 const IMPORT_COMMAND: String = "godot --headless --path . --import"
+const CONVERT_HINT: String = "新場景照 .claude/rules/scene-files.md 由 Godot 存；舊場景在編輯器逐一打開存檔（Upgrade Project Files 會重寫整個專案）"
 const DEFAULT_SKIP: PackedStringArray = ["addons"]
 const _SECTION: String = "uids"
 const _KEY: String = "skip"
@@ -12,6 +14,9 @@ const _TEXT_EXTENSIONS: PackedStringArray = ["tscn", "tres"]
 const _UID_ATTRIBUTE: String = " uid=\""
 const _EXT_RESOURCE: String = "[ext_resource "
 const _RESOURCE_HEADER: String = "[gd_"
+const _SCENE_HEADER: String = "[gd_scene"
+const _NODE: String = "[node "
+const _NODE_ID_ATTRIBUTE: String = " unique_id="
 
 ## 缺 uid 的地方：標頭是「res://a.tscn」，引用是「res://a.tscn -> res://b.gd」；write() 之後移到 fixed
 var missing: PackedStringArray = PackedStringArray()
@@ -21,6 +26,8 @@ var fixed: PackedStringArray = PackedStringArray()
 var broken: PackedStringArray = PackedStringArray()
 ## 查不到 uid 的引用（專案還沒匯入）：「res://a.tscn -> res://b.png」
 var not_imported: PackedStringArray = PackedStringArray()
+## 沒有 unique_id 的節點：「res://a.tscn：Root/Child」（write() 不補）
+var missing_node_ids: PackedStringArray = PackedStringArray()
 
 var _skip: PackedStringArray = PackedStringArray()
 var _planned: Dictionary[String, String] = {}
@@ -39,6 +46,7 @@ func _init(skip: PackedStringArray = DEFAULT_SKIP, root: String = "res://") -> v
 		_plan_header(path)
 	for path: String in files:
 		_plan_ext_resources(path)
+		_find_missing_node_ids(path)
 
 
 ## 寫回 new() 算好的修改（missing 移到 fixed）；有查不到 uid 的引用時一個檔案都不寫，回傳 ERR_UNCONFIGURED。
@@ -56,7 +64,7 @@ func write() -> Error:
 	return OK
 
 
-## 每個問題一行（空 = 沒有缺、沒有斷掉的引用、沒有查不到 uid 的）；缺 uid 時最後一行給補齊的指令。
+## 每個問題一行（空 = 沒有缺、沒有斷掉的引用、沒有查不到 uid 的、節點都有 unique_id）；缺 uid 時給補齊的指令，缺 unique_id 時給轉換的方法。
 func problems() -> PackedStringArray:
 	var found: PackedStringArray = PackedStringArray()
 	for line: String in not_imported:
@@ -67,6 +75,10 @@ func problems() -> PackedStringArray:
 		found.append("斷掉的引用：%s（檔案不存在，那行不動）" % line)
 	if not missing.is_empty():
 		found.append("補齊缺的 uid：%s（只改那幾行文字）" % FIX_COMMAND)
+	for line: String in missing_node_ids:
+		found.append("缺 unique_id（不是 Godot 存的）：" + line)
+	if not missing_node_ids.is_empty():
+		found.append("轉成 Godot 存的格式：" + CONVERT_HINT)
 	return found
 
 
@@ -132,6 +144,27 @@ func _plan_ext_resources(path: String) -> void:
 		changed = true
 	if changed:
 		_edits[path] = lines
+
+
+func _find_missing_node_ids(path: String) -> void:
+	var lines: PackedStringArray = _lines_of(path)
+	if not lines[0].begins_with(_SCENE_HEADER):
+		return
+	var root_name: String = ""
+	for line: String in lines:
+		if not line.begins_with(_NODE):
+			continue
+		var node_name: String = _quoted_after(line, "name=\"")
+		var parent: String = _quoted_after(line, "parent=\"")
+		var node_path: String = node_name
+		if not line.contains(" parent=\""):
+			root_name = node_name
+		elif parent == ".":
+			node_path = root_name.path_join(node_name)
+		else:
+			node_path = root_name.path_join(parent).path_join(node_name)
+		if not line.contains(_NODE_ID_ATTRIBUTE):
+			missing_node_ids.append("%s：%s" % [path, node_path])
 
 
 func _in_editor_order(ext_resource_line: String, uid: String) -> String:
