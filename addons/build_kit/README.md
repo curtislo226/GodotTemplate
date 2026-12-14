@@ -143,7 +143,7 @@ sha256="…"
 | 沒有時 | `-Check`／建置一開始就失敗並說明 | 沒指定平台（建 `build.cfg` 全部 targets）時**略過 android**、印一行說缺哪幾個變數與 SOP「簽章（keystore）」，其他平台照建、結果通過（和 CI 沒有 keystore secrets 時一樣）；`build.cfg` 的平台全部被略過（例：MobileTest 只有 android、ios，在 Windows 上）時 `-Check` 只檢查設定、照樣通過，真的建置則因為沒有平台可建而失敗；明確 `-Target android` 才失敗。**密碼不寫進 repo**，CI 用 GitHub secrets（使用者自己設定） |
 
 - `version/name` 寫入版本字串、`version/code`（versionCode）＝ major×10⁷＋minor×10⁵＋patch×10³＋tag 之後的 commit 數，新版一定比舊版大（minor、patch 最多 99，commit 數最多 999）。
-- 建置前 `BuildAndroid` 先檢查：android 匯出模板、Android SDK 路徑、JDK（17 以上；PATH 上的 JDK 8 不能用）、keystore、ETC2/ASTC。**SDK 裡要哪一版 build-tools／platform 由 Godot 自己檢查**（4.8-dev6 要 `build-tools;36.1.0` 與 `platforms;android-36`），匯出失敗時看印出的 Godot 輸出與 SOP「已知問題」。
+- 建置前 `BuildAndroid` 先檢查：android 匯出模板、Android SDK 路徑、JDK（17 以上；PATH 上的 JDK 8 不能用）、keystore、ETC2/ASTC。**SDK 裡要哪一版 build-tools／platform 由 Godot 自己檢查**（4.8-stable 要 `build-tools;36.1.0` 與 `platforms;android-36`），匯出失敗時看印出的 Godot 輸出與 SOP「已知問題」。
 - 產物不存在就算失敗（不會「成功但沒有產物」）。
 
 ## 本機裝置測試（Android）
@@ -388,6 +388,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.12.0 → 0.12.1**（版本例子換成 4.8-stable）：複製整個 `addons/build_kit/`，其他檔案不用動。要換到 Godot 4.8 stable 照 CHANGELOG 的「下游要做的事」。
 - **0.11.0 → 0.12.0**（本機缺桌面匯出模板時略過該平台、`-Target` 指定時提早失敗）：複製整個 `addons/build_kit/`，`build.ps1`、`build.sh`、yml、`build.cfg` 都不用動。`CLAUDE.md` 裡「這台沒有某平台的模板，建置要加 `-Target`」之類的警告可以刪。
 - **0.10.1 → 0.11.0**（補齊缺的 uid、`-Check` 擋缺 uid）：複製整個 `addons/build_kit/`（多了 `build_uids.gd`、`tools/uids.gd`），之後 `--headless --path . --import`。`build.ps1`、`build.sh`、yml 不用動；`build.cfg` 不用改（沒有 `[uids]` 時跳過 `addons`），要多跳過資料夾時加 `[uids] skip`（見樣板）。然後 `./build.ps1 -Check`：列出缺 uid 的地方就跑一次 `tools/uids.gd` 補齊、commit；斷掉的引用自己修。
 - **0.10.0 → 0.10.1**（全部平台都略過時 `-Check` 照樣通過）：複製整個 `addons/build_kit/`，其他都不用動。

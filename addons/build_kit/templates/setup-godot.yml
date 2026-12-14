@@ -52,7 +52,7 @@ runs:
           chmod +x "${dir}/godot"
         fi
         "${dir}/godot" --headless --version
-        # 4.8-dev6 → 4.8.dev6（匯出模板資料夾的名稱）
+        # 4.8-stable → 4.8.stable（匯出模板資料夾的名稱）
         templates_dir="${HOME}/.local/share/godot/export_templates/${VERSION/-/.}"
         if [ "$TEMPLATES" = "true" ] && [ ! -f "${templates_dir}/version.txt" ]; then
           curl -fsSL -o /tmp/templates.tpz "${base}/Godot_v${VERSION}_export_templates.tpz"

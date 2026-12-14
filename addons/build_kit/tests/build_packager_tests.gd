@@ -78,18 +78,18 @@ func _test_installer() -> void:
 	var root: String = _dir.path_join("new_project")
 	DirAccess.make_dir_recursive_absolute(root)
 	_write(root.path_join(".gitignore"), ".godot/\r\n/build/\r\n")
-	var done: String = "\n".join(BuildInstaller.install(root, "My Game", "4.8-dev6"))
+	var done: String = "\n".join(BuildInstaller.install(root, "My Game", "4.8-stable"))
 	_check(FileAccess.file_exists(root.path_join(".github/workflows/build_kit.yml")) and FileAccess.file_exists(root.path_join(".github/actions/setup-godot/action.yml"))
 		and FileAccess.file_exists(root.path_join("build.ps1")) and FileAccess.file_exists(root.path_join("build.sh")),
 		"寫入 build.ps1、build.sh（Mac）、CI workflow、setup-godot action")
 	var config: BuildConfig = BuildConfig.load_from(root.path_join("build.cfg"))
-	_check(config.name == "MyGame" and config.godot_version == "4.8-dev6", "build.cfg 填好名稱（去掉空白）與 Godot 版本")
+	_check(config.name == "MyGame" and config.godot_version == "4.8-stable", "build.cfg 填好名稱（去掉空白）與 Godot 版本")
 	var ignore: String = FileAccess.get_file_as_string(root.path_join(".gitignore"))
 	_check(ignore.count("/build/") == 1 and ignore.contains("build_info.gen.tres*") and done.contains("加上"), ".gitignore 補上沒有的行、不重複（CRLF 也認得）")
 	_write(root.path_join("build.ps1"), "mine")
-	BuildInstaller.install(root, "My Game", "4.8-dev6")
+	BuildInstaller.install(root, "My Game", "4.8-stable")
 	_check(FileAccess.get_file_as_string(root.path_join("build.ps1")) == "mine", "已經存在的檔案不覆蓋")
-	BuildInstaller.install(root, "My Game", "4.8-dev6", true)
+	BuildInstaller.install(root, "My Game", "4.8-stable", true)
 	var ps1: PackedByteArray = FileAccess.get_file_as_bytes(root.path_join("build.ps1"))
 	_check(FileAccess.get_file_as_string(root.path_join("build.ps1")) != "mine", "force 才覆蓋")
 	var ascii: bool = true
@@ -102,7 +102,7 @@ func _test_installer() -> void:
 func _test_installer_workflow() -> void:
 	var root: String = _dir.path_join("ci_project")
 	var workflow: String = root.path_join(".github/workflows/build_kit.yml")
-	BuildInstaller.install(root, "Game", "4.8-dev6")
+	BuildInstaller.install(root, "Game", "4.8-stable")
 	_check(_runs_on_main_push(workflow), "預設的 workflow：推上 main、推 v* tag、手動執行都會跑")
 	var cfg: String = root.path_join("build.cfg")
 	_write(cfg, FileAccess.get_file_as_string(cfg).replace("run_on_main_push=true", "run_on_main_push=false"))
@@ -112,7 +112,7 @@ func _test_installer_workflow() -> void:
 		"install_workflow：[ci] run_on_main_push=false 時推上 main 不跑，推 v* tag 與手動執行照舊")
 	_check(FileAccess.get_file_as_string(cfg).contains("run_on_main_push=false"), "install_workflow 只重寫 workflow，build.cfg 不動")
 	DirAccess.remove_absolute(workflow)
-	BuildInstaller.install(root, "Game", "4.8-dev6")
+	BuildInstaller.install(root, "Game", "4.8-stable")
 	_check(not _runs_on_main_push(workflow), "重新安裝 workflow 時照 build.cfg 的開關產生（設定只在 build.cfg）")
 
 

@@ -9,7 +9,7 @@ const TOOLCHAIN_ENV: PackedStringArray = ["JAVA_HOME", "ANDROID_HOME", "ANDROID_
 
 ## editor_settings-<主版本>.<次版本>.tres 的路徑
 var editor_settings: String = ""
-## 這個 Godot 版本的匯出模板資料夾（…/export_templates/4.8.dev6）
+## 這個 Godot 版本的匯出模板資料夾（…/export_templates/4.8.stable）
 var templates_dir: String = ""
 ## Godot 的資料夾（預設 debug keystore 在 keystores/debug.keystore）
 var data_dir: String = ""

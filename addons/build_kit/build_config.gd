@@ -13,7 +13,7 @@ const DEFAULT_EXPORT_TIMEOUT: float = 1800.0
 
 ## 輸出檔名的前綴（ElementPath → ElementPath-0.4.2-windows.zip）
 var name: String = ""
-## 4.8-dev6、4.8-stable…（下載 Godot 與匯出模板用）
+## 4.8-stable、4.8.1-rc2…（下載 Godot 與匯出模板用）
 var godot_version: String = ""
 ## 要建的平台：web、windows、macos、android、ios（ios 只在 Mac 上建得了；macos 哪裡都能建）
 var targets: PackedStringArray = PackedStringArray(["web", "windows"])
@@ -108,7 +108,7 @@ static func _res_dirs(dirs: PackedStringArray) -> PackedStringArray:
 	return found
 
 
-## 正在跑的 Godot 在 godot-builds 的版本名稱：4.8-dev6、4.8-stable、4.8.1-rc2（和 godot_version 同格式）。
+## 正在跑的 Godot 在 godot-builds 的版本名稱：4.8-stable、4.8.1-rc2、4.9-dev2（和 godot_version 同格式）。
 static func running_godot_version() -> String:
 	return BuildInstaller.running_godot_version()
 
@@ -129,7 +129,7 @@ func problems() -> PackedStringArray:
 	elif not name.is_valid_filename() or name.contains(" "):
 		found.append("[build] name「%s」不能當檔名（不要有空白或 / \\ : * ? \" < > |）" % name)
 	if not RegEx.create_from_string(r"^\d+\.\d+(\.\d+)?-(stable|dev\d+|beta\d+|rc\d+)$").search(godot_version):
-		found.append("[build] godot_version「%s」格式不對（例：4.8-dev6、4.8-stable、4.8.1-rc2）" % godot_version)
+		found.append("[build] godot_version「%s」格式不對（例：4.8-stable、4.8.1-rc2、4.9-dev2）" % godot_version)
 	if targets.is_empty():
 		found.append("[build] targets 是空的")
 	for target: String in targets:
