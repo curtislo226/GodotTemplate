@@ -13,5 +13,18 @@
     "deny": [
       "Edit(/addons/build_kit/**)"
     ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/addons/build_kit/hooks/scene_files_guard.sh\""
+          }
+        ]
+      }
+    ]
   }
 }

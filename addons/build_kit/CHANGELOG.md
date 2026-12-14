@@ -5,6 +5,27 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-14
+
+### Added
+
+- 場景檔由 Godot 存（GodotToolBox#179、GodotToolBox 的 docs/adr/0011）：Agent 不再用寫檔工具手寫 `.tscn`／`.tres`。以前手寫的檔案在編輯器存一次就整個重排、補上 `unique_id`，git 冒出一大段沒意義的 diff。
+  - 新模組 `BuildSceneFiles`：給一次性 headless 腳本用的 `edit_scene()`、`save_scene()`、`save_resource()`。以編輯狀態打開場景（instanced 子場景只存覆寫），存檔時保留原本的標頭 uid（命令列的 `ResourceSaver.save` 會拿掉它，重補會換成另一個 uid）。
+  - `hooks/scene_files_guard.sh`：Claude Code 的 PreToolUse hook，擋 Write、Edit、MultiEdit、NotebookEdit 寫 `.tscn`／`.tres`，訊息指向 `.claude/rules/scene-files.md`。讀檔、`.tscn.uid`、其他副檔名照常。
+- `-Check`、建置前檢查與 `tools/uids.gd` 列出沒有 `unique_id` 的節點（`檔案：節點路徑`），並說怎麼轉換；有就失敗。抓繞過 hook 的手寫場景與舊版存的場景。`tools/uids.gd` 只列不補，這時結束代碼 1。`BuildUids.missing_node_ids`。測試 295 → 325 項（新測試檔 `build_scene_files_tests.gd`）。
+
+### 下游要做的事
+
+- 升級後 `./build.ps1 -Check` 會列出所有不是 Godot 存的場景（缺 unique_id）。轉換一次：
+  1. 關掉 Claude Code 等會寫場景的工具，在編輯器逐一打開 `-Check` 列出的場景、存檔。
+     - 也可以跑 Project → Tools → Upgrade Project Files。但它會重寫**整個專案**的場景與資源：已經是新格式的檔案也會被重排；有 `@tool` 腳本的場景會被存進工具產生的東西（GodotToolBox 轉換時，fx_util 的範例被填進 shader 參數、多了材質）。用它的話，只留缺 unique_id 的那些檔案，其他用 `git restore` 還原。
+  2. 關掉編輯器，逐一看 diff（編輯器可能多寫或拿掉等於預設值的屬性），`./build.ps1 -Check` 通過後，把轉換單獨 commit。
+- 從 godot-template 複製兩個檔案（範本已經有，`/godot-bootstrap` 開的新專案不用做）：
+  - `.claude/rules/scene-files.md`（建、改場景的流程）。
+  - `.claude/settings.json` 的 `hooks.PreToolUse`（擋寫檔工具寫 `.tscn`／`.tres`）：合併進專案自己的 `settings.json`，不要覆蓋 `permissions`。內容也在 build_kit README「場景檔由 Godot 存」。
+- Windows 要有 Git Bash 才跑得了 hook（Claude Code 預設用它）。
+- `CLAUDE.md` 或 skill 裡教 Agent 手寫場景、或叫它用 MCP 改既有場景的段落刪掉，改指向 `.claude/rules/scene-files.md`。
+
 ## [0.12.1] - 2026-12-14
 
 ### Changed

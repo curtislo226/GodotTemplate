@@ -21,7 +21,9 @@ Godot 4.8 的 Windows、Web、macOS 與手機目標（Android；iOS 在 Mac 上�
 | `BuildPackages` | 專案根目錄的套件清單 `packages.cfg`（每個 GodotToolBox 套件的版本、來源 commit、部分複本的檔案、`sha256`）：讀寫、`content_hash()`（忽略 `.uid`、`.import`、CRLF／LF）、`problems()`（套件在專案裡被改過、資料夾或檔案不見）。`-Check`、`-TestsOnly`、建置前都驗證；GodotToolBox 的複本檢查與 `--update` 也用它算雜湊（GodotToolBox 的 docs/adr/0005） |
 | `BuildChangelog` | 套件的 `CHANGELOG.md`：`latest_version()`（最新已發布的版本，`Unreleased` 不算）、`has_actions()`（一段版本裡有沒有「下游要做的事」）、`compare_versions()`；`upstream_reminders()` 是 `-Check` 的上游版本比對。GodotToolBox 的 `tools/` 也用它讀版本 |
 | `BuildInstaller` | 把樣板裝進專案（不覆蓋已存在的檔案）、補 `.gitignore`；照 `build.cfg` 的 `[ci] run_on_main_push` 產生 `build_kit.yml`（`install_workflow()`）、`workflow_problems()` 比對兩者（[ADR-0009](docs/adr/0009-workflow-generated-from-build-cfg.md)） |
-| `BuildUids` | 找出並補齊 `.tscn`／`.tres` 缺的 uid：`new(跳過的資料夾, 根目錄)` 掃描並算好要改的地方（`missing`、`broken`、`not_imported`），`write()` 才寫，`problems()` 給 `-Check`；`skip_from()`／`skip_problem()` 讀 `build.cfg` 的 `[uids] skip`。只改那幾行文字（[ADR-0010](docs/adr/0010-fill-uids-by-editing-text.md)） |
+| `BuildUids` | 找出並補齊 `.tscn`／`.tres` 缺的 uid：`new(跳過的資料夾, 根目錄)` 掃描並算好要改的地方（`missing`、`broken`、`not_imported`），也列出沒有 `unique_id` 的節點（`missing_node_ids`，只列不補），`write()` 才寫，`problems()` 給 `-Check`；`skip_from()`／`skip_problem()` 讀 `build.cfg` 的 `[uids] skip`。只改那幾行文字（[ADR-0010](docs/adr/0010-fill-uids-by-editing-text.md)） |
+| `BuildSceneFiles` | 給 Agent 的一次性 headless 腳本由 Godot 存場景與 Resource：`edit_scene(路徑, edit)`（以編輯狀態打開、改完存回）、`save_scene(根節點, 路徑)`、`save_resource(resource, 路徑)`；存檔時保留檔案原本的標頭 uid（見「場景檔由 Godot 存」） |
+| `hooks/scene_files_guard.sh` | Claude Code 的 PreToolUse hook：擋寫檔、改檔工具寫 `.tscn`／`.tres`，訊息指向 `.claude/rules/scene-files.md` |
 | `tools/build.gd`、`tools/install.gd`、`tools/uids.gd` | 命令列入口（`build.ps1`、`build.sh`（Mac）與 CI 呼叫 build.gd；build.gd 負責寫 `$GITHUB_OUTPUT`） |
 
 **專案 = `build.cfg` 所在的資料夾**：`export_presets.cfg`、git、測試、`build/` 都以它為準。排除清單與 `BuildInfo` 一律針對正在執行的專案（實際使用時兩者相同）。
@@ -86,21 +88,46 @@ build/0.4.2/                     開發版的資料夾把 + 換成 _：0.4.2-dev
 
 ## 補齊缺的 uid
 
-手寫或用 MCP 建的 `.tscn`／`.tres` 常常缺 uid：標頭沒有 `uid="…"`、`ext_resource` 只有 `path`。缺 uid 的檔案搬家時引用會斷。
+由 Godot 在命令列存的 `.tscn`／`.tres`（godot MCP、`BuildSceneFiles`）沒有 uid：標頭沒有 `uid="…"`、`ext_resource` 只有 `path`。缺 uid 的檔案搬家時引用會斷。
 
 ```
 godot --headless --path . -s res://addons/build_kit/tools/uids.gd              補齊
 godot --headless --path . -s res://addons/build_kit/tools/uids.gd -- --check   只列出、不改（有缺就結束代碼 1）
 ```
 
-- 每處一行（`缺 uid：`／`已補 uid：`、`斷掉的引用：`、`查不到 uid：`，都印在 stdout），最後一行 `BUILD-UIDS: 補了 N 處、斷掉的引用 M 處`（`--check` 是「缺 N 處」）。
-- 結束代碼：0 沒問題；1 有斷掉的引用、專案還沒匯入、寫檔失敗，或 `--check` 有缺；2 參數或 `build.cfg` 的 `[uids]` 錯。
+- 每處一行（`缺 uid：`／`已補 uid：`、`斷掉的引用：`、`查不到 uid：`、`缺 unique_id（不是 Godot 存的）：`，都印在 stdout），最後一行 `BUILD-UIDS: 補了 N 處、斷掉的引用 M 處、缺 unique_id K 處`（`--check` 是「缺 N 處」）。
+- 結束代碼：0 沒問題；1 有斷掉的引用、缺 unique_id、專案還沒匯入、寫檔失敗，或 `--check` 有缺；2 參數或 `build.cfg` 的 `[uids]` 錯。
 - **只改那幾行文字**，不載入也不重存資源（沒有 `@tool` 腳本的副作用、不需要 autoload）。標頭的 uid 和編輯器存檔給的相同，之後編輯器再存也不會變；`ext_resource` 照編輯器的順序寫成 `type uid path id`（[ADR-0010](docs/adr/0010-fill-uids-by-editing-text.md)）。
 - 引用的檔案不存在（斷掉的引用）：列出來、那行不動，自己修。
 - 專案還沒匯入（查不到被引用素材的 uid）：一個檔案都不改，先 `--headless --path . --import`。`build.ps1` 每次都先匯入，所以 `-Check` 不會遇到。
 - 跳過的資料夾：`build.cfg` 的 `[uids] skip`（沒寫 = `addons`），加上以 `.` 開頭、有 `.gdignore` 的資料夾。**下游不要拿掉 `addons`**：套件的 uid 在 GodotToolBox 補，改了套件複本 `packages.cfg` 的雜湊會對不上；GodotToolBox 自己是 `skip=PackedStringArray()`。
-- `-Check` 與每次建置前都跑同一段檢查（`BuildUids.problems()`）：有缺 uid 或斷掉的引用就失敗，列出每一處，並給補齊的指令。
+- `-Check` 與每次建置前都跑同一段檢查（`BuildUids.problems()`）：有缺 uid、斷掉的引用或缺 unique_id 就失敗，列出每一處，並給補齊的指令或轉換的方法。
+- **缺 unique_id**：`.tscn` 的 `[node]` 沒有 `unique_id=…`，代表這個場景不是 Godot 4.6 以後存的（手寫，或舊版存的）。工具不補，列出 `檔案：節點路徑`；轉換見下一節。
 - 保留 CRLF 與沒有結尾換行；要補 uid 的檔案寫回時拿掉開頭的 UTF-8 BOM（Godot 讀不懂有 BOM 的 `.tscn`），不用補的檔案不動。不是 `[gd_` 開頭的檔案整個跳過。已經有 uid 的不動，就算和路徑算出來的值不同。
+
+## 場景檔由 Godot 存
+
+`.tscn`／`.tres` 的內容一律由 Godot 序列化，Agent 不用寫檔工具手寫（GodotToolBox 的 docs/adr/0011）：手寫的檔案在編輯器存一次就整個重排、補上 `unique_id`，git 冒出一大段沒意義的 diff。流程（編輯器關著 → 新場景用 godot MCP、其餘用一次性 headless 腳本＋`BuildSceneFiles` → `tools/uids.gd`）寫在專案的 `.claude/rules/scene-files.md`，godot-template 已經帶好；hook 擋寫檔工具，`-Check` 擋缺 unique_id 的場景。
+
+專案的 `.claude/settings.json` 要有這個 hook（範本已經有）：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [{ "type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/addons/build_kit/hooks/scene_files_guard.sh\"" }]
+      }
+    ]
+  }
+}
+```
+
+- hook 是 `sh` 腳本：macOS 直接跑；Windows 要有 Git Bash（Claude Code 預設用它跑 hook）。沒有 Git Bash 時 hook 不生效，靠 `-Check` 抓。
+- `BuildSceneFiles` 要在一次性腳本的 `_initialize()` 呼叫（`_init()` 時 autoload 還沒登記），用 `preload("res://addons/build_kit/build_scene_files.gd")`；存檔前讀出標頭 uid、存完用 `ResourceSaver.set_uid` 寫回，只對 `res://` 有效。
+- 不要用 godot MCP 改既有檔案：它會丟掉用 autoload 的腳本、拿掉 uid、把 instanced 子場景的屬性整批寫成覆寫（#179 的驗證）。
+- **既有專案轉換一次**：關掉其他會寫場景的工具，在編輯器逐一打開 `-Check` 列出的場景存檔，看過 diff、`-Check` 通過再 commit。Project → Tools → Upgrade Project Files 也行，但它重寫整個專案（已經是新格式的檔案也重排，有 `@tool` 的場景會被存進工具產生的東西），只留缺 unique_id 的檔案、其他還原。
 
 ## 套件清單（packages.cfg）
 
@@ -353,9 +380,9 @@ godot --headless --path . -s res://addons/build_kit/tests/build_pipeline_tests.g
 godot --path . -- --demo=build_kit
 ```
 
-測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_packages_tests.gd`（BuildPackages、BuildChangelog、建置前的套件清單檢查與上游版本比對）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、BuildProcess）、`build_uids_tests.gd`（BuildUids、`tools/uids.gd`、`-Check` 的 uid 檢查；在 user:// 建 fixture 專案，用另一個 Godot 行程匯入、跑工具，約 20 秒）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
+測試依模組分檔（`tests/`，共用的假物件與 `_check` 在 `build_kit_test_base.gd`，各檔 extends 它）：`build_version_config_tests.gd`（BuildVersion、BuildConfig、BuildInfo）、`build_presets_tests.gd`（BuildPresets、BuildExclusions）、`build_packager_tests.gd`（BuildPackager、BuildInstaller）、`build_pipeline_tests.gd`（BuildPipeline、BuildTestVerdict）、`build_packages_tests.gd`（BuildPackages、BuildChangelog、建置前的套件清單檢查與上游版本比對）、`build_toolchain_tests.gd`（BuildAndroid、BuildIos）、`build_device_tests.gd`（BuildDevice、BuildProcess）、`build_uids_tests.gd`（BuildUids、`tools/uids.gd`、`-Check` 的 uid 與 unique_id 檢查；在 user:// 建 fixture 專案，用另一個 Godot 行程匯入、跑工具，約 20 秒）、`build_scene_files_tests.gd`（BuildSceneFiles：在 user:// 建有 autoload 的 fixture 專案、另一個 Godot 行程跑一次性腳本；`hooks/scene_files_guard.sh`：用 sh 跑模擬的工具呼叫，Windows 要有 Git Bash）。每支最後印 `N / M 通過`；GodotToolBox 的 `tools/run_all_tests.gd` 全部登記。
 
-Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、缺的 uid、排除清單），不會真的匯出。
+Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版本、preset 檢查、缺的 uid 與 unique_id、排除清單），不會真的匯出。
 
 ## 遷移
 
@@ -388,6 +415,7 @@ Demo：這個專案自己的建置狀態（`BuildInfo`、`build.cfg`、git 版�
 
 ### 各版本
 
+- **0.12.1 → 0.13.0**（場景檔由 Godot 存：`BuildSceneFiles`、hook、`-Check` 擋缺 unique_id）：複製整個 `addons/build_kit/`（多了 `build_scene_files.gd`、`hooks/`），之後 `--headless --path . --import`。照 CHANGELOG 的「下游要做的事」加 hook 與規則、轉換一次舊場景。`build.ps1`、`build.sh`、yml、`build.cfg` 不用動。
 - **0.12.0 → 0.12.1**（版本例子換成 4.8-stable）：複製整個 `addons/build_kit/`，其他檔案不用動。要換到 Godot 4.8 stable 照 CHANGELOG 的「下游要做的事」。
 - **0.11.0 → 0.12.0**（本機缺桌面匯出模板時略過該平台、`-Target` 指定時提早失敗）：複製整個 `addons/build_kit/`，`build.ps1`、`build.sh`、yml、`build.cfg` 都不用動。`CLAUDE.md` 裡「這台沒有某平台的模板，建置要加 `-Target`」之類的警告可以刪。
 - **0.10.1 → 0.11.0**（補齊缺的 uid、`-Check` 擋缺 uid）：複製整個 `addons/build_kit/`（多了 `build_uids.gd`、`tools/uids.gd`），之後 `--headless --path . --import`。`build.ps1`、`build.sh`、yml 不用動；`build.cfg` 不用改（沒有 `[uids]` 時跳過 `addons`），要多跳過資料夾時加 `[uids] skip`（見樣板）。然後 `./build.ps1 -Check`：列出缺 uid 的地方就跑一次 `tools/uids.gd` 補齊、commit；斷掉的引用自己修。
