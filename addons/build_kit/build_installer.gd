@@ -89,7 +89,7 @@ static func _runs_on_main_push_at(root: String) -> bool:
 	return runs_on_main_push(file)
 
 
-## 正在跑的 Godot 的版本名稱（4.8-dev6、4.8.1-rc2）；這支不引用 class_name，還沒匯入的專案也能用。
+## 正在跑的 Godot 的版本名稱（4.8-stable、4.8.1-rc2）；這支不引用 class_name，還沒匯入的專案也能用。
 static func running_godot_version() -> String:
 	var info: Dictionary = Engine.get_version_info()
 	var number: String = "%d.%d" % [info["major"], info["minor"]]

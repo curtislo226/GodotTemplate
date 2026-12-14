@@ -59,7 +59,8 @@ func _wmi_start_and_wait(program: String, args: PackedStringArray, timeout: floa
 	var quoted: PackedStringArray = PackedStringArray(['"%s"' % program])
 	quoted.append_array(args)
 	var command_line: String = " ".join(quoted).replace("'", "''")
-	return ("$p = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='%s'}; " +
+	return ("$s = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}; " +
+		"$p = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='%s'; ProcessStartupInformation=$s}; " +
 		"if ($p.ReturnValue -ne 0) { exit 1 }; " +
 		"Wait-Process -Id $p.ProcessId -Timeout %d -ErrorAction SilentlyContinue; exit 0") % [command_line, int(timeout)]
 

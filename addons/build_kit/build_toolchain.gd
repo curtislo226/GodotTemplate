@@ -52,7 +52,7 @@ static func default_editor_settings() -> String:
 	return folder.path_join("editor_settings-%d.%d.tres" % [info["major"], info["minor"]])
 
 
-## 正在跑的 Godot 的匯出模板資料夾（4.8-dev6 → export_templates/4.8.dev6）。
+## 正在跑的 Godot 的匯出模板資料夾（4.8-stable → export_templates/4.8.stable）。
 static func default_templates_dir() -> String:
 	var info: Dictionary = Engine.get_version_info()
 	var version: String = "%d.%d" % [info["major"], info["minor"]]

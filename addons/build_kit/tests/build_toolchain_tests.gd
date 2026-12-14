@@ -48,7 +48,7 @@ func _test_android() -> void:
 	_write(root.path_join("sdk/platforms/android-36/android.jar"), "")
 	all = "\n".join(machine.problems(true))
 	_check(all.contains("build-tools;36.1.0") and all.contains("sdkmanager") and not all.contains("android-36\""),
-		"build.cfg 要的 SDK 套件沒裝 → 指出哪一個與 sdkmanager 指令（4.8-dev6 要 build-tools 36.1.0，Android Studio 預設只裝 36.0.0）")
+		"build.cfg 要的 SDK 套件沒裝 → 指出哪一個與 sdkmanager 指令（4.8-stable 要 build-tools 36.1.0，Android Studio 預設只裝 36.0.0）")
 	_write(root.path_join("sdk/build-tools/36.1.0/apksigner"), "")
 	_check(machine.problems(true).is_empty(), "SDK 套件都在 → 沒問題")
 	machine = _android_machine()

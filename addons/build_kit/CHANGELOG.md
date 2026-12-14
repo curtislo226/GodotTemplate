@@ -5,6 +5,26 @@
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-14
+
+### Changed
+
+- 範本、註解、測試的 Godot 版本例子從 4.8-dev6 換成 4.8-stable（GodotToolBox#176）。行為沒變：`godot_version` 照樣接受 stable／dev／beta／rc，Android SDK 套件的預設值（build-tools 36.1.0、platforms android-36）4.8-stable 和 dev6 一樣。測試 294 → 295 項（多驗 dev 版的格式）。
+
+### Fixed
+
+- Windows 上開背景常駐程序（`adb start-server`、測試裡的 `cmd.exe`）不再跳出終端機視窗：`BuildProcess.start_daemon` 用 WMI 建程序時指定隱藏視窗。以前每跑一次測試或建一次 Android 就跳一個 Windows Terminal。
+
+### 下游要做的事
+
+- 換到 Godot 4.8 stable（各遊戲自己挑時間；沒換之前照舊用 dev6 建，版本不一致時 build_kit 會擋下，不會混用）：
+  1. 下載 4.8 stable 的編輯器，放在 `Desktop\Godots\Godot_v4.8-stable_win64.exe\`；在編輯器「管理匯出模板」裝 4.8 stable 的模板（有 Android／iOS 目標要含手機模板）。
+  2. `build.cfg` 的 `godot_version` 改成 `"4.8-stable"`；`[android] sdk_packages` 不用改。
+  3. 刪掉 `.godot/`，用 4.8 stable `--headless --path . --import` 重新匯入，跑測試與 `./build.ps1`。
+  4. 把自己寫死 dev6 執行檔路徑的地方換掉（`CLAUDE.md`、playtest 腳本、預告片的 `capture.yaml`、`.claude/settings.local.json` 等）。
+- 用 GodotSteam 的遊戲：先確認 GodotSteam 的 GDExtension 支援 4.8 stable 再換。
+- 有 iOS 目標的遊戲：dev6 記下的 iOS 已知問題用 stable 重新驗一次。
+
 ## [0.12.0] - 2026-12-10
 
 ### Added

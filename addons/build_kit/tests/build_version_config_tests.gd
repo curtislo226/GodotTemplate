@@ -69,7 +69,7 @@ func _test_config() -> void:
 		"prune_dirs 寫相對路徑也從專案根目錄算（assets/ → res://assets）")
 	_check(config.fixed_excludes().has("addons/build_kit/tools/*") and config.fixed_excludes().has("addons/gut/*"),
 		"固定排除：設定的樣式＋build_kit 自己的工具")
-	for version: String in ["4.8-stable", "4.8.1-rc2", "4.9-beta3"]:
+	for version: String in ["4.8-stable", "4.8.1-rc2", "4.9-beta3", "4.9-dev2"]:
 		_check(_config({"godot_version": "\"%s\"" % version}).problems().is_empty(), "接受 godot_version %s" % version)
 	var template: String = FileAccess.get_file_as_string(_dir.path_join("build.cfg"))
 	_write(_dir.path_join("build.cfg"), template.replace("[build]\n", "[build]\n\ntest_timeout=45\nexport_timeout=90\n"))
@@ -104,7 +104,7 @@ func _test_info() -> void:
 	BuildInfo.refresh(_dir.path_join("nothing.tres"))
 	_check(BuildInfo.version() == "dev" and BuildInfo.label() == "dev" and not BuildInfo.is_release(), "沒有建置資訊 → dev")
 	var path: String = _dir.path_join("info.tres")
-	BuildInfo.write(path, {"version": "0.4.2", "release": true, "commit": "a1b2c3d", "date": "2026-11-18", "godot_version": "4.8-dev6"})
+	BuildInfo.write(path, {"version": "0.4.2", "release": true, "commit": "a1b2c3d", "date": "2026-11-18", "godot_version": "4.8-stable"})
 	BuildInfo.refresh(path)
 	_check(BuildInfo.label() == "v0.4.2" and BuildInfo.commit() == "a1b2c3d" and BuildInfo.date() == "2026-11-18", "正式版 → v0.4.2")
 	BuildInfo.write(path, {"version": "0.4.2-dev.7+a1b2c3d", "release": false})
